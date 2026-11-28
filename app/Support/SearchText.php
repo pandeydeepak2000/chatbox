@@ -17,9 +17,13 @@ class SearchText
         'kya', 'hai', 'hain', 'ho', 'kaise', 'kaisa', 'karein', 'karo', 'karna', 'karni', 'kar', 'mera', 'meri', 'mere', 'aur', 'ko', 'se', 'ke', 'ki',
         'ka', 'mein', 'me', 'par', 'pe', 'bataao', 'batao', 'bataye', 'bataiye', 'chahiye', 'gaye', 'gaya', 'mujhe', 'humko', 'aap', 'apna', 'apne',
         'kyun', 'kab', 'kaha', 'kahan', 'nahi', 'nahin', 'haan', 'bhai', 'please', 'krna', 'krdo', 'kardo', 'raha', 'rahi', 'rahe', 'tha', 'thi',
+        'sakte', 'sakta', 'sakti', 'skte', 'skta', 'hota', 'hoti', 'hote', 'hum', 'koi', 'kuch', 'bata', 'batana', 'samjhao', 'liye', 'lie', 'wala', 'wali', 'wale',
         // Hindi (Devanagari)
         'है', 'हैं', 'का', 'की', 'के', 'को', 'में', 'से', 'और', 'क्या', 'कैसे', 'मेरा', 'मेरी', 'मुझे', 'आप', 'पर', 'यह', 'वह', 'था', 'थी', 'करना', 'करें', 'कृपया',
     ];
+
+    /** Meaningful two-letter terms that survive the short-word filter. */
+    private const SHORT_TERMS = ['ai', 'ip', 'os'];
 
     private const SYNONYMS = [
         'pass' => 'password', 'pwd' => 'password', 'passwrd' => 'password', 'passwords' => 'password',
@@ -44,7 +48,9 @@ class SearchText
         $out = [];
         foreach ($words as $w) {
             $w = self::SYNONYMS[$w] ?? $w;
-            if (in_array($w, self::STOP, true) || mb_strlen($w) < 2 || (mb_strlen($w) < 3 && ! preg_match('/\p{Devanagari}/u', $w))) {
+            // Two-letter words are noise, except a few product terms customers really search for ("ai agent", "ip").
+            $keepShort = in_array($w, self::SHORT_TERMS, true);
+            if (in_array($w, self::STOP, true) || mb_strlen($w) < 2 || (mb_strlen($w) < 3 && ! $keepShort && ! preg_match('/\p{Devanagari}/u', $w))) {
                 continue;
             }
             // light stemming for English plurals / -ing

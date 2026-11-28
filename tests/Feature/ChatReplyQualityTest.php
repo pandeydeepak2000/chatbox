@@ -1,0 +1,144 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Console\Commands\SyncSaluteHostFaqs;
+use App\Models\Conversation;
+use App\Models\Faq;
+use App\Models\Message;
+use App\Models\Property;
+use App\Models\Tenant;
+use App\Services\Ai\LlmResult;
+use App\Services\Ai\SupportBot;
+use App\Support\SearchText;
+use Carbon\CarbonImmutable;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Support\ChatboxFixtures;
+use Tests\TestCase;
+
+/**
+ * Customer-reported chat problems (26 Nov 2026 test videos):
+ *  - "ai agent hosting me kya hai, agent se kya kar sakte hai" got the WEB HOSTING plans instead of the AI Agent VPS answer;
+ *  - after opening in English, Hinglish follow-ups were still answered in English;
+ *  - English-only FAQ text was sent to a Hinglish customer although the assistant could answer in their language.
+ */
+class ChatReplyQualityTest extends TestCase
+{
+    use ChatboxFixtures;
+    use RefreshDatabase;
+
+    private Property $salute;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seedCompanies();
+        $this->travelTo(CarbonImmutable::parse('2026-11-05 12:00', 'Asia/Kolkata'));
+
+        $tenant = Tenant::create(['name' => 'SaluteHost', 'email' => 's@s.test', 'plan' => 'pro', 'status' => 'active']);
+        $this->salute = Property::create(['tenant_id' => $tenant->id, 'site_name' => 'SaluteHost Web Portal', 'site_url' => 'https://salute.test', 'allowed_domains' => ['salute.test'], 'is_active' => true, 'identity_mode' => 'guest_only']);
+        foreach ((new SyncSaluteHostFaqs())->getSaluteHostFaqs() as $f) {
+            Faq::create(['property_id' => $this->salute->id, 'category' => $f['category'], 'question' => $f['question'], 'answer' => $f['answer'], 'order' => $f['order'], 'is_active' => true]);
+        }
+    }
+
+    public function test_ai_agent_questions_match_the_ai_agent_faq_not_web_hosting(): void
+    {
+        $cases = [
+            'ai agent' => 'Hermes AI Agent VPS',
+            'ai agent hosting me kya hai, agent se kya kar sakte hai' => 'Hermes AI Agent VPS',
+            'ai agent hosting kya hai' => 'Hermes AI Agent VPS',
+            'web hosting plans' => 'web hosting plans',
+            'hosting plans kya hai' => 'web hosting plans',
+            'n8n automation vps' => 'n8n Automation VPS',
+        ];
+        foreach ($cases as $ask => $expected) {
+            $faq = SupportBot::faqMatch($this->salute, $ask);
+            $this->assertNotNull($faq, "no FAQ for: {$ask}");
+            $this->assertStringContainsStringIgnoringCase($expected, $faq->question, "wrong FAQ for: {$ask}");
+        }
+    }
+
+    public function test_short_product_terms_are_kept_and_hinglish_fillers_are_not_search_terms(): void
+    {
+        $terms = SearchText::terms('ai agent se kya kar sakte hai');
+        $this->assertContains('ai', $terms);
+        $this->assertContains('agent', $terms);
+        $this->assertNotContains('sakte', $terms);
+    }
+
+    public function test_reply_language_follows_the_customers_latest_message(): void
+    {
+        // As in the video: "ai agent" (FAQ answer), then "mujhe samajh nahi aaya" got an English clarification.
+        [$token, $convId] = $this->startChat($this->salute, 'ai agent');
+        $this->assertSame('en', Conversation::find($convId)->language);
+
+        $this->say($this->salute, $token, $convId, 'mujhe samajh nahi aaya')->assertSuccessful();
+        $this->assertSame('hi-Latn', Conversation::find($convId)->language);
+        $last = Message::where('conversation_id', $convId)->where('sender_type', 'bot')->orderByDesc('seq')->value('content');
+        $this->assertStringNotContainsString('Happy to help. Which service', (string) $last, 'Hinglish customer must not get the English clarification');
+
+        // A short neutral word does not flip the language back to English.
+        $this->say($this->salute, $token, $convId, 'vps')->assertSuccessful();
+        $this->assertSame('hi-Latn', Conversation::find($convId)->language);
+
+        // A clear English sentence switches back.
+        $this->say($this->salute, $token, $convId, 'please explain the n8n automation plans in english')->assertSuccessful();
+        $this->assertSame('en', Conversation::find($convId)->language);
+    }
+
+    public function test_english_faq_is_rephrased_by_the_assistant_for_a_hinglish_customer(): void
+    {
+        $fake = $this->enableAi($this->salute->tenant);
+        $fake->respond(['action' => 'answer', 'reply' => 'Hermes AI Agent VPS ek dedicated server hai jo AI agents 24/7 chalata hai.', 'language' => 'hi-Latn', 'confidence' => 0.9, 'cited_ids' => ['x'], 'ticket_summary' => ['issue' => '', 'affected_service' => '', 'steps_tried' => '', 'results' => '', 'unresolved' => '']]);
+        $fake->during = function () use ($fake) {
+            preg_match('/<passage id="([^"]+)"/', end($fake->calls)['messages'][count(end($fake->calls)['messages']) - 1]['content'], $m);
+            $fake->queue[0] = new LlmResult(array_merge($fake->queue[0]->data, ['cited_ids' => [$m[1] ?? 'none']]), 1200, 150, 0, 'end_turn', null, 'claude-opus-5-5');
+        };
+
+        [, $convId] = $this->startChat($this->salute, 'ai agent hosting me kya hai, agent se kya kar sakte hai');
+
+        $this->assertCount(1, $fake->calls, 'the assistant answers in the customer language');
+        $this->assertStringContainsString('Hermes AI Agent VPS', end($fake->calls)['messages'][count(end($fake->calls)['messages']) - 1]['content'], 'the approved FAQ is among the sources');
+        $last = Message::where('conversation_id', $convId)->where('sender_type', 'bot')->orderByDesc('seq')->value('content');
+        $this->assertStringContainsString('ek dedicated server', (string) $last);
+    }
+
+    public function test_english_customer_still_gets_the_faq_without_an_ai_call(): void
+    {
+        $fake = $this->enableAi($this->salute->tenant);
+        [, $convId] = $this->startChat($this->salute, 'what is the hermes ai agent vps');
+
+        $this->assertCount(0, $fake->calls);
+        $last = Message::where('conversation_id', $convId)->where('sender_type', 'bot')->orderByDesc('seq')->first();
+        $this->assertSame('faq', $last->metadata['source'] ?? null);
+    }
+
+    public function test_customer_facing_texts_never_say_human(): void
+    {
+        $templates = (new \ReflectionClassConstant(SupportBot::class, 'T'))->getValue();
+        foreach ($templates as $key => $langs) {
+            foreach ($langs as $lang => $text) {
+                $this->assertDoesNotMatchRegularExpression('/\bhuman\b|insaan|इंसान/iu', $text, "{$key}.{$lang}");
+            }
+        }
+
+        $widget = file_get_contents(public_path('widget.js'));
+        preg_match_all("/'[^'\\n]*'/", $widget, $strings);
+        $visible = array_filter($strings[0], fn ($s) => preg_match('/\bhuman\b/i', $s));
+        $this->assertSame([], array_values($visible), 'the widget never shows the word "human"');
+
+        foreach ((new SyncSaluteHostFaqs())->getSaluteHostFaqs() as $f) {
+            $this->assertDoesNotMatchRegularExpression('/\bhuman\b/i', $f['answer']);
+        }
+    }
+
+    public function test_without_ai_a_hinglish_customer_still_gets_the_approved_faq(): void
+    {
+        [, $convId] = $this->startChat($this->salute, 'ai agent hosting me kya hai, agent se kya kar sakte hai');
+
+        $last = Message::where('conversation_id', $convId)->where('sender_type', 'bot')->orderByDesc('seq')->first();
+        $this->assertSame('faq', $last->metadata['source'] ?? null);
+        $this->assertStringContainsString('Hermes AI Agent VPS', $last->content);
+    }
+}

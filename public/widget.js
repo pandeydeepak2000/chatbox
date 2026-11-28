@@ -80,6 +80,43 @@
     el.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
   }
   function safeUrl(u) { return /^https?:\/\//i.test(String(u || '')) ? String(u) : null; }
+
+  /**
+   * Show the light Markdown that FAQ/AI answers use (**bold**, `code`, "* " / "- " bullets) without ever
+   * parsing HTML: every piece becomes a text node or a <strong>/<code> element whose text is set with
+   * textContent. Unpaired markers are dropped so a customer never sees raw "**" in a reply.
+   */
+  function richText(src) {
+    var wrap = h('div', { class: 'rt' });
+    String(src || '').split('\n').forEach(function (line, i) {
+      if (i) wrap.appendChild(document.createTextNode('\n'));
+      var bullet = /^\s*[*\-•]\s+/.exec(line);
+      if (bullet) { wrap.appendChild(document.createTextNode('• ')); line = line.slice(bullet[0].length); }
+      var re = /\*\*([^*\n]+?)\*\*|__([^_\n]+?)__|`([^`\n]+?)`/g;
+      var last = 0, m;
+      while ((m = re.exec(line))) {
+        if (m.index > last) wrap.appendChild(document.createTextNode(stripMarks(line.slice(last, m.index))));
+        if (m[3] !== undefined) wrap.appendChild(h('code', { text: m[3] }));
+        else wrap.appendChild(h('strong', { text: stripMarks(m[1] !== undefined ? m[1] : m[2]) }));
+        last = re.lastIndex;
+      }
+      if (last < line.length) wrap.appendChild(document.createTextNode(stripMarks(line.slice(last))));
+    });
+    return wrap;
+  }
+  function stripMarks(s) { return s.replace(/\*\*|__/g, ''); }
+
+  /** Multi-line message box: Enter sends, Shift+Enter adds a line, grows with the text up to a limit. */
+  function composer(props, onEnter) {
+    var ta = h('textarea', Object.assign({ rows: '2', class: 'pill-input composer' }, props));
+    function grow() { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight + 2, 160) + 'px'; }
+    ta.addEventListener('input', grow);
+    ta.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); onEnter(); }
+    });
+    ta.regrow = grow;
+    return ta;
+  }
   function time(iso) { try { return new Date(iso || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); } catch (e) { return ''; } }
 
   // ------------------------------------------------------------------ host + styles
@@ -128,6 +165,23 @@
       '.pill-row{display:flex;gap:8px;align-items:center;background:#fff;padding:10px 14px;border-top:1px solid #E1E4DC}',
       '.pill-input{border:1px solid #CDD3CA;border-radius:999px;padding:10px 16px;font-size:14px;background:#fff;color:#0F1A16;flex:1}',
       '.pill-input:focus{outline:none;border-color:#0F1A16}',
+      '.composer{display:block;border-radius:16px;min-height:64px;max-height:160px;resize:none;line-height:1.4;font-size:14.5px;padding:10px 14px;overflow-y:auto}',
+      '.pill-row.tall{align-items:flex-end}',
+      '.srch{background:#eff6ff;color:#1e40af;border-bottom:1px solid #bfdbfe;padding:9px 14px 0;font-size:12.5px}',
+      '.srch-row{display:flex;align-items:center;gap:10px}',
+      '.spin{width:15px;height:15px;border:2px solid #bfdbfe;border-top-color:#1e40af;border-radius:50%;animation:ehcs .8s linear infinite;flex-shrink:0}',
+      '@keyframes ehcs{to{transform:rotate(360deg)}}',
+      '.srch-txt{flex:1;min-width:0;font-weight:600}',
+      '.srch-txt .fade{animation:ehcf .45s ease}',
+      '@keyframes ehcf{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}',
+      '.dots i{font-style:normal;animation:ehcb 1.2s infinite}.dots i:nth-child(2){animation-delay:.2s}.dots i:nth-child(3){animation-delay:.4s}',
+      '.srch-time{font-variant-numeric:tabular-nums;font-weight:700;background:#dbeafe;padding:2px 10px;border-radius:12px}',
+      '.srch-sub{font-size:11.5px;opacity:.8;margin:2px 0 0 25px}',
+      '.srch-bar{height:3px;background:#dbeafe;margin:8px -14px 0;overflow:hidden}',
+      '.srch-bar b{display:block;height:100%;background:#1e40af;transition:width .25s linear}',
+      '@media (prefers-reduced-motion:reduce){.spin,.dots i,.srch-txt .fade,.typing i{animation:none}}',
+      '.rt strong{font-weight:700}',
+      '.rt code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.92em;background:rgba(15,26,22,.07);border-radius:4px;padding:0 3px}',
       '.pill-send{background:#D5F26B;color:#0F1A16;border-radius:999px;padding:10px 20px;font-weight:700;font-size:14px;border:0;cursor:pointer;flex-shrink:0}',
       '.pill-send:hover{background:#c6e65a}',
       '.pill-send:disabled{opacity:.5;cursor:not-allowed}',
@@ -263,11 +317,19 @@
     if (S.waitingSenior && typeof remaining === 'number') {
       S.seniorEndsAt = Date.now() + remaining * 1000;
       S.seniorWaitRemaining = remaining;
+      S.seniorWaitTotal = Math.max(S.seniorWaitTotal || 0, remaining, 1);
       startSeniorTimer();
     } else {
-      S.seniorEndsAt = 0; S.seniorWaitRemaining = 0;
+      S.seniorEndsAt = 0; S.seniorWaitRemaining = 0; S.seniorWaitTotal = 0;
       clearInterval(S.seniorTimer);
     }
+  }
+  // What the visitor sees change while the team is being looked for (all true: the team is being alerted right now).
+  var SEARCH_STEPS = ['Finding the right person from our team', 'Checking who is available right now', 'Alerting our senior support team', 'Almost there — please stay on this chat'];
+  function seniorStep() { return SEARCH_STEPS[Math.floor(Date.now() / 3500) % SEARCH_STEPS.length]; }
+  function seniorFraction() {
+    var total = S.seniorWaitTotal || 60;
+    return Math.max(0, Math.min(1, ((S.seniorEndsAt || 0) - Date.now()) / 1000 / total));
   }
   function startSeniorTimer() {
     clearInterval(S.seniorTimer);
@@ -278,6 +340,10 @@
       S.seniorWaitRemaining = left;
       var el = root ? root.getElementById('ehc-senior-timer') : null;
       if (el) el.textContent = fmtClock(left);
+      var st = root ? root.getElementById('ehc-senior-step') : null;
+      if (st && st.textContent !== seniorStep()) { st.textContent = seniorStep(); st.classList.remove('fade'); void st.offsetWidth; st.classList.add('fade'); }
+      var bar = root ? root.getElementById('ehc-senior-bar') : null;
+      if (bar) bar.style.width = (seniorFraction() * 100).toFixed(1) + '%';
       if (left <= 0 && !S.seniorZeroPolled) {
         S.seniorZeroPolled = true;   // ask the server right away: it finalises the ticket the moment the deadline passes
         poll();
@@ -425,7 +491,7 @@
         S.error = '';
         if (S.customer) refreshCustomer();
       } else {
-        S.error = r.message + ' Tap “Talk to a human” to try again.';
+        S.error = r.message + ' Please try again in a moment.';
       }
       poll(); render();
     });
@@ -522,7 +588,7 @@
       var name = el.getAttribute('aria-label');
       if (S.clearPin && /^PIN digit/.test(name)) return; // a wrong PIN starts again with empty boxes
       var v = typed[name];
-      if (v && !el.value) el.value = v;
+      if (v && !el.value) { el.value = v; if (el.regrow) el.regrow(); }
     });
     if (focusedName) {
       var again = panel.querySelector('[aria-label="' + focusedName.replace(/"/g, '') + '"]');
@@ -747,21 +813,21 @@
       body.appendChild(meSay(S.chosenDeptName));
     }
 
-    var msgInput = h('input', {
-      type: 'text',
+    var msgInput = composer({
       required: true,
       placeholder: 'Type your message…',
       'aria-label': 'Your message',
-      class: 'pill-input'
-    });
-    var sendBtn = h('button', { class: 'pill-send', type: 'submit', disabled: S.sending }, S.sending ? '…' : 'Send');
-    var foot = h('form', { class: 'pill-row', onsubmit: function (e) {
-      e.preventDefault();
+      maxlength: '3000'
+    }, function () { start(); });
+    function start() {
       var t = msgInput.value.trim();
-      if (!t) return;
+      if (!t || S.sending) return;
       msgInput.value = '';
+      msgInput.regrow();
       startChat(t, { email: S.customer ? S.customer.email : (S.idEmail || undefined), department_id: S.chosenDeptId || undefined });
-    } }, msgInput, sendBtn);
+    }
+    var sendBtn = h('button', { class: 'pill-send', type: 'submit', disabled: S.sending }, S.sending ? '…' : 'Send');
+    var foot = h('form', { class: 'pill-row tall', onsubmit: function (e) { e.preventDefault(); start(); } }, msgInput, sendBtn);
 
     var userBar = S.customer ? h('div', { style: 'display:flex;justify-content:space-between;align-items:center;padding:6px 14px;background:#f1f5f9;font-size:12px;color:#64748b;border-top:1px solid #E1E4DC;' },
       h('span', { text: 'Signed in as ' + S.customer.email }),
@@ -816,7 +882,7 @@
         ? h('a', { class: 'att', href: url, target: '_blank', rel: 'noopener noreferrer' }, h('img', { src: url, alt: 'Attachment' }))
         : h('a', { class: 'att', href: url, target: '_blank', rel: 'noopener noreferrer', text: 'Download attachment' })) : null;
       body.appendChild(h('div', { class: 'msg' + (mine ? ' me' : '') + (m.sender_type === 'bot' ? ' bot' : '') + (isStaff ? ' staff' : '') },
-        h('div', { class: 'bub' }, label ? h('div', { class: 'lbl', text: label }) : null, h('div', { text: m.content }), att,
+        h('div', { class: 'bub' }, label ? h('div', { class: 'lbl', text: label }) : null, mine ? h('div', { text: m.content }) : richText(m.content), att,
           h('div', { class: 'tm', text: m.failed ? 'Not sent' : (m.pending ? 'Sending…' : time(m.created_at)) }))));
     });
     if (S.aiPending && S.handler === 'ai') {
@@ -828,15 +894,12 @@
     }
 
     var closed = S.conversation.status === 'closed';
-    var input = h('input', {
-      type: 'text',
+    var input = composer({
       placeholder: closed ? 'Write to reopen this chat…' : 'Type your message…',
       'aria-label': 'Message',
-      maxlength: '3000',
-      class: 'pill-input',
-      onkeydown: function (e) { if (e.key === 'Enter') { e.preventDefault(); submit(); } }
-    });
-    function submit() { var t = input.value.trim(); if (!t) return; input.value = ''; S.error = ''; sendMessage(t); }
+      maxlength: '3000'
+    }, function () { submit(); });
+    function submit() { var t = input.value.trim(); if (!t) return; input.value = ''; input.regrow(); S.error = ''; sendMessage(t); }
     var file = h('input', { type: 'file', class: 'hidden', accept: 'image/*,.pdf,.txt,.doc,.docx,.zip', onchange: function () { if (file.files[0]) upload(file.files[0]); } });
     var attachOn = !S.status || S.status.attachments_enabled !== false;
 
@@ -849,12 +912,17 @@
       })));
     }
 
-    // Real countdown: the seconds left of the server-side window in which a team member can join.
-    var seniorBanner = (S.waitingSenior && !S.openTicket) ? h('div', {
-      style: 'background:#eff6ff;color:#1e40af;border-bottom:1px solid #bfdbfe;padding:8px 14px;font-size:12.5px;font-weight:500;display:flex;align-items:center;justify-content:space-between;gap:10px;'
-    },
-      h('span', { text: 'Connecting you with our senior support team…' }),
-      h('span', { id: 'ehc-senior-timer', 'aria-label': 'Time remaining', style: 'font-variant-numeric:tabular-nums;font-weight:700;background:#dbeafe;padding:2px 10px;border-radius:12px;', text: fmtClock(Math.max(0, Math.ceil(((S.seniorEndsAt || 0) - Date.now()) / 1000))) })
+    // Real countdown: the seconds left of the server-side window in which a team member can join. A spinner, changing
+    // "searching…" steps and a draining bar show that something is happening, instead of a static line of text.
+    var seniorBanner = (S.waitingSenior && !S.openTicket) ? h('div', { class: 'srch', role: 'status' },
+      h('div', { class: 'srch-row' },
+        h('span', { class: 'spin', 'aria-hidden': 'true' }),
+        h('span', { class: 'srch-txt' },
+          h('span', { id: 'ehc-senior-step', text: seniorStep() }),
+          h('span', { class: 'dots', 'aria-hidden': 'true' }, h('i', { text: '.' }), h('i', { text: '.' }), h('i', { text: '.' }))),
+        h('span', { id: 'ehc-senior-timer', class: 'srch-time', 'aria-label': 'Time remaining', text: fmtClock(Math.max(0, Math.ceil(((S.seniorEndsAt || 0) - Date.now()) / 1000))) })),
+      h('div', { class: 'srch-sub', text: 'Connecting you with our senior support team' }),
+      h('div', { class: 'srch-bar', 'aria-hidden': 'true' }, h('b', { id: 'ehc-senior-bar', style: 'width:' + (seniorFraction() * 100).toFixed(1) + '%' }))
     ) : null;
     return h('div', { style: 'display:flex;flex-direction:column;flex:1;min-height:0' },
       seniorBanner,
@@ -864,7 +932,7 @@
         h('div', { class: 'tools' },
           attachOn ? h('button', { class: 'btn ghost sm', onclick: function () { file.click(); }, 'aria-label': 'Attach a file' }, 'Attach') : null, file,
           h('button', { class: 'link', onclick: function () { S.conversation = null; S.messages = []; S.screen = 'start'; S.notice = ''; render(); } }, 'New chat')),
-        h('div', { class: 'pill-row', style: 'border-top:0;padding:0' }, input, h('button', { class: 'pill-send', onclick: submit, 'aria-label': 'Send' }, 'Send'))));
+        h('div', { class: 'pill-row tall', style: 'border-top:0;padding:0' }, input, h('button', { class: 'pill-send', onclick: submit, 'aria-label': 'Send' }, 'Send'))));
   }
 
   function ticketsView() {

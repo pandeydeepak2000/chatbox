@@ -91,14 +91,14 @@ class SupportBot
             'hi-Latn' => 'Aapki request support team ko assign kar di gayi hai.',
         ],
         'ticket_registered' => [
-            'en' => "Thank you for waiting. Your support request has been registered successfully.\n\nTicket ID: #{ref}\n\nOur team will review your request and reply here. You can also return using your registered email and Support PIN.\n\nYou may check your ticket status again in 1–2 hours.",
-            'hi' => "प्रतीक्षा के लिए धन्यवाद। आपका सपोर्ट अनुरोध सफलतापूर्वक दर्ज कर लिया गया है।\n\nटिकट ID: #{ref}\n\nहमारी टीम आपके अनुरोध की समीक्षा करके यहीं जवाब देगी। आप अपने रजिस्टर्ड ईमेल और सपोर्ट पिन से भी वापस आ सकते हैं।\n\nआप 1–2 घंटे बाद अपने टिकट की स्थिति फिर से देख सकते हैं।",
-            'hi-Latn' => "Wait karne ke liye dhanyavaad. Aapki support request successfully register ho gayi hai.\n\nTicket ID: #{ref}\n\nHamari team aapki request review karke yahin reply karegi. Aap apne registered email aur Support PIN se bhi wapas aa sakte hain.\n\nAap 1–2 ghante baad apne ticket ka status dobara check kar sakte hain.",
+            'en' => "Thank you for waiting. Your support request has been registered successfully.\n\nTicket ID: #{ref}\n\nOur team will review your request and reply here. You can also return using your registered email and Support PIN.\n\nYou may check your ticket status again within 24 hours.",
+            'hi' => "प्रतीक्षा के लिए धन्यवाद। आपका सपोर्ट अनुरोध सफलतापूर्वक दर्ज कर लिया गया है।\n\nटिकट ID: #{ref}\n\nहमारी टीम आपके अनुरोध की समीक्षा करके यहीं जवाब देगी। आप अपने रजिस्टर्ड ईमेल और सपोर्ट पिन से भी वापस आ सकते हैं।\n\nआप 24 घंटे के अंदर अपने टिकट की स्थिति फिर से देख सकते हैं।",
+            'hi-Latn' => "Wait karne ke liye dhanyavaad. Aapki support request successfully register ho gayi hai.\n\nTicket ID: #{ref}\n\nHamari team aapki request review karke yahin reply karegi. Aap apne registered email aur Support PIN se bhi wapas aa sakte hain.\n\nAap 24 ghante ke andar apne ticket ka status dobara check kar sakte hain.",
         ],
         'ticket_registered_guest' => [
-            'en' => "Thank you for waiting. Your support request has been registered successfully.\n\nTicket ID: #{ref}\n\nOur team will review your request and reply here.\n\nYou may check back on your ticket in 1–2 hours.",
-            'hi' => "प्रतीक्षा के लिए धन्यवाद। आपका सपोर्ट अनुरोध सफलतापूर्वक दर्ज कर लिया गया है।\n\nटिकट ID: #{ref}\n\nहमारी टीम आपके अनुरोध की समीक्षा करके यहीं जवाब देगी।\n\nआप 1–2 घंटे बाद फिर से देख सकते हैं।",
-            'hi-Latn' => "Wait karne ke liye dhanyavaad. Aapki support request successfully register ho gayi hai.\n\nTicket ID: #{ref}\n\nHamari team aapki request review karke yahin reply karegi.\n\nAap 1–2 ghante baad dobara check kar sakte hain.",
+            'en' => "Thank you for waiting. Your support request has been registered successfully.\n\nTicket ID: #{ref}\n\nOur team will review your request and reply here.\n\nYou may check back on your ticket within 24 hours.",
+            'hi' => "प्रतीक्षा के लिए धन्यवाद। आपका सपोर्ट अनुरोध सफलतापूर्वक दर्ज कर लिया गया है।\n\nटिकट ID: #{ref}\n\nहमारी टीम आपके अनुरोध की समीक्षा करके यहीं जवाब देगी।\n\nआप 24 घंटे के अंदर फिर से देख सकते हैं।",
+            'hi-Latn' => "Wait karne ke liye dhanyavaad. Aapki support request successfully register ho gayi hai.\n\nTicket ID: #{ref}\n\nHamari team aapki request review karke yahin reply karegi.\n\nAap 24 ghante ke andar dobara check kar sakte hain.",
         ],
         'ticket_existing' => [
             'en' => 'Your request is already with our team as ticket {ref}. They will reply in this chat.',
@@ -144,11 +144,12 @@ class SupportBot
     public static function handle(Conversation $conversation, Message $message): ?Message
     {
         $conversation->refresh()->loadMissing('property.tenant');
+        $text = (string) $message->content;
+        // Tracked even while a person handles the chat: the ticket confirmation that may follow uses it.
+        $lang = self::updateLanguage($conversation, $text);
         if ($conversation->handler === 'human') {
             return null;
         }
-        $text = (string) $message->content;
-        $lang = self::updateLanguage($conversation, $text);
 
         // "Are you a bot / a real person?" is answered truthfully and never turned into a fake transfer.
         if (self::asksIfAutomated($text)) {
@@ -181,7 +182,17 @@ class SupportBot
             return self::transferSupportTeam($conversation, $message, $lang, 'restricted_action', $prefix, $restricted[0]);
         }
 
+        $settings = AiSetting::forTenant($conversation->property->tenant_id);
+        $block = false; // not checked yet (the check may record a budget alert, so it runs only when needed)
+
         if ($faq = self::faqMatch($conversation->property, $text)) {
+            // An approved FAQ is written in one language. A customer writing Hindi/Hinglish gets the same approved
+            // answer re-phrased in their language by the assistant (the FAQ is among its sources); without AI, the FAQ as written.
+            if ($lang !== 'en' && SearchText::language((string) $faq->answer) !== $lang
+                && ($block = AiBudgetService::blockReason($settings, $conversation->visitor_id)) === null) {
+                return self::deferToAi($conversation, $message);
+            }
+
             return self::botReply($conversation, $faq->answer . self::t('faq_footer', $lang), ['source' => 'faq', 'faq_id' => $faq->id]);
         }
 
@@ -192,19 +203,11 @@ class SupportBot
             return self::botReply($conversation, self::t('out_of_scope', $lang), ['source' => 'out_of_scope']);
         }
 
-        $settings = AiSetting::forTenant($conversation->property->tenant_id);
-        $block = AiBudgetService::blockReason($settings, $conversation->visitor_id);
+        if ($block === false) {
+            $block = AiBudgetService::blockReason($settings, $conversation->visitor_id);
+        }
         if ($block === null) {
-            $conversation->forceFill(['ai_pending_since' => now()])->save();
-            $convId = $conversation->id;
-            $msgId = $message->id;
-            if (app()->runningInConsole()) {
-                app(AiResponder::class)->run($convId, $msgId);
-            } else {
-                dispatch(fn () => app(AiResponder::class)->run($convId, $msgId))->afterResponse();
-            }
-
-            return null;
+            return self::deferToAi($conversation, $message);
         }
 
         // No AI available (disabled, budget reached, visitor limit): FAQ-only + human fallback.
@@ -221,6 +224,21 @@ class SupportBot
         }
 
         return self::transferSeniorDepartment($conversation, $message, $lang, 'ai_escalation');
+    }
+
+    /** Let the assistant answer after the HTTP response (cron `chatbox:process-ai` picks up anything left pending). */
+    private static function deferToAi(Conversation $conversation, Message $message): ?Message
+    {
+        $conversation->forceFill(['ai_pending_since' => now()])->save();
+        $convId = $conversation->id;
+        $msgId = $message->id;
+        if (app()->runningInConsole()) {
+            app(AiResponder::class)->run($convId, $msgId);
+        } else {
+            dispatch(fn () => app(AiResponder::class)->run($convId, $msgId))->afterResponse();
+        }
+
+        return null;
     }
 
     /** Hand over to staff: routes through transferSupportTeam for the 1-minute live wait window. */
@@ -426,8 +444,13 @@ class SupportBot
 
             return $requested;
         }
-        if (! $conversation->language) {
-            $conversation->forceFill(['language' => SearchText::language($text)])->save();
+        // Follow the language of the customer's LATEST message (they may open with "ai agent" and continue in Hinglish).
+        // A short, neutral message ("vps", "ok", "ai agent") keeps the current language instead of flipping it to English.
+        $detected = SearchText::language($text);
+        $words = preg_split('/[^\p{L}]+/u', $text, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $decisive = $detected !== 'en' || count($words) >= 4;
+        if (! $conversation->language || ($decisive && $conversation->language !== $detected)) {
+            $conversation->forceFill(['language' => $detected])->save();
         }
 
         return $conversation->language ?? 'en';
@@ -445,6 +468,29 @@ class SupportBot
         ['/\b(webhook|telegram|whatsapp)\b/i', '/\b(webhook|telegram|whatsapp)\b/i', 1.2],
         ['/\b(upgrade|scale|cpu|vcpu|ram|resource)\b/i', '/\b(upgrade|scale|cpu|vcpu|ram|resource)\b/i', 1.0],
     ];
+
+    /** Remove the company's own name words from a lower-cased FAQ text before literal matching. */
+    private static function withoutBrand(string $text, array $brand): string
+    {
+        foreach ($brand as $b) {
+            if (mb_strlen($b) >= 4) {
+                $text = preg_replace('/' . preg_quote($b, '/') . '/u', ' ', $text) ?? $text;
+            }
+        }
+
+        return $text;
+    }
+
+    /** @return array<int, string> adjacent query-term pairs ("ai agent", "web host") */
+    private static function phrases(array $terms): array
+    {
+        $out = [];
+        for ($i = 0; $i + 1 < count($terms); $i++) {
+            $out[] = $terms[$i] . ' ' . $terms[$i + 1];
+        }
+
+        return $out;
+    }
 
     /** True when any 3+ character query term appears literally in the haystack (question/category text). */
     private static function literalHit(array $terms, string $haystack): bool
@@ -472,7 +518,7 @@ class SupportBot
 
         $cleanText = mb_strtolower(trim($text));
         $q = SearchText::terms($cleanText);
-        $brand = SearchText::terms($property->site_name ?? '');
+        $brand = SearchText::terms(($property->site_name ?? '') . ' ' . self::brand($property));
         $q = array_values(array_diff($q, $brand));
         if (empty($q)) {
             return null;
@@ -514,10 +560,11 @@ class SupportBot
             $qInCategory = count(array_intersect($q, $fCategoryTerms));
             $categoryRatio = count($q) > 0 ? ($qInCategory / count($q)) : 0.0;
 
-            // 3. Substring / Literal matches in question, category, answer
-            $rawQuestion = mb_strtolower($faq->question);
-            $rawAnswer = mb_strtolower($faq->answer);
-            $rawCategory = mb_strtolower($faq->category ?? '');
+            // 3. Substring / Literal matches in question, category, answer. The company's own name is removed first:
+            // otherwise "host" (from "hosting") is found inside "SaluteHost" in EVERY question and skews the ranking.
+            $rawQuestion = self::withoutBrand(mb_strtolower($faq->question), $brand);
+            $rawAnswer = self::withoutBrand(mb_strtolower($faq->answer), $brand);
+            $rawCategory = self::withoutBrand(mb_strtolower($faq->category ?? ''), $brand);
 
             $substringHits = 0.0;
             foreach ($q as $term) {
@@ -540,6 +587,15 @@ class SupportBot
             }
 
             $score = ($questionRatio * 1.5) + ($categoryRatio * 0.8) + ($subRatio * 0.7);
+
+            // Multi-word product names ("ai agent", "web hosting") the customer typed that the FAQ's own question or
+            // category names: a strong, data-driven signal of what the customer is asking about.
+            $headPlain = ' ' . preg_replace('/[^\p{L}\p{N}]+/u', ' ', $rawQuestion . ' ' . $rawCategory) . ' ';
+            foreach (self::phrases($q) as $phrase) {
+                if (str_contains($headPlain, ' ' . $phrase)) {
+                    $score += 1.0;
+                }
+            }
 
             // Distinctive Keyword Boost
             foreach ($distinctiveKeywords as $kw => $aliases) {

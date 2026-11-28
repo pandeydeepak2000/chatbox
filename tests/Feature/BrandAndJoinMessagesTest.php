@@ -82,7 +82,7 @@ class BrandAndJoinMessagesTest extends TestCase
         $this->assertSame('SAL-000001', $ticket->reference, 'SaluteHost has its own ticket numbering.');
         $this->assertSame('domain', $ticket->category);
         $this->assertStringContainsString('Ticket ID: #SAL-000001', $this->texts($convId));
-        $this->assertStringNotContainsString('1 to 2 hours', str_replace('in 1–2 hours', '', $this->texts($convId)));
+        $this->assertStringNotContainsString('1 to 2 hours', $this->texts($convId));
     }
 
     public function test_an_admin_who_takes_over_is_shown_as_the_company_support_team_once(): void

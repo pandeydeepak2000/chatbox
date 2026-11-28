@@ -114,7 +114,9 @@ class AiServiceScopeTest extends TestCase
         foreach (['tell me a joke', 'what is the weather today', 'who is the prime minister of india'] as $q) {
             $this->say($this->siteA, $token, $convId, $q)->assertCreated();
         }
-        $this->assertSame(4, substr_count($this->texts($convId), 'Main yahan hamari services aur support mein'), 'Every unrelated message is redirected, in the customer\'s language.');
+        // Every unrelated message is redirected, each in the language the customer used for it.
+        $this->assertSame(1, substr_count($this->texts($convId), 'Main yahan hamari services aur support mein'));
+        $this->assertSame(3, substr_count($this->texts($convId), "I'm here to assist you with our services and support."));
         $this->assertSame(0, Ticket::count());
         $this->assertSame(0, Escalation::count());
         $this->assertSame('ai', Conversation::find($convId)->handler);
