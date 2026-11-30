@@ -479,7 +479,7 @@ class SeniorSupportWorkflowTest extends TestCase
 
         $ticket = Ticket::firstOrFail();
         $this->assertSame('AMB-000001', $ticket->reference);
-        $expected = "Thank you for waiting. Your support request has been registered successfully.\n\nTicket ID: #AMB-000001\n\nOur team will review your request and reply here. You can also return using your registered email and Support PIN.\n\nYou may check your ticket status again within 24 hours.";
+        $expected = "Thank you for waiting. Your support request has been registered successfully.\n\nTicket ID: #AMB-000001\n\nOur team will review your request and reply here. You can also return using your registered email and Support PIN.\n\nYou may check your ticket status again in 2–24 hours.";
         $this->assertStringContainsString($expected, $this->texts($convId));
         $this->assertStringNotContainsString('will be resolved', $this->texts($convId), 'No resolution promise.');
 

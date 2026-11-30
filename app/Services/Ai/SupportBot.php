@@ -91,14 +91,14 @@ class SupportBot
             'hi-Latn' => 'Aapki request support team ko assign kar di gayi hai.',
         ],
         'ticket_registered' => [
-            'en' => "Thank you for waiting. Your support request has been registered successfully.\n\nTicket ID: #{ref}\n\nOur team will review your request and reply here. You can also return using your registered email and Support PIN.\n\nYou may check your ticket status again within 24 hours.",
-            'hi' => "प्रतीक्षा के लिए धन्यवाद। आपका सपोर्ट अनुरोध सफलतापूर्वक दर्ज कर लिया गया है।\n\nटिकट ID: #{ref}\n\nहमारी टीम आपके अनुरोध की समीक्षा करके यहीं जवाब देगी। आप अपने रजिस्टर्ड ईमेल और सपोर्ट पिन से भी वापस आ सकते हैं।\n\nआप 24 घंटे के अंदर अपने टिकट की स्थिति फिर से देख सकते हैं।",
-            'hi-Latn' => "Wait karne ke liye dhanyavaad. Aapki support request successfully register ho gayi hai.\n\nTicket ID: #{ref}\n\nHamari team aapki request review karke yahin reply karegi. Aap apne registered email aur Support PIN se bhi wapas aa sakte hain.\n\nAap 24 ghante ke andar apne ticket ka status dobara check kar sakte hain.",
+            'en' => "Thank you for waiting. Your support request has been registered successfully.\n\nTicket ID: #{ref}\n\nOur team will review your request and reply here. You can also return using your registered email and Support PIN.\n\nYou may check your ticket status again in 2–24 hours.",
+            'hi' => "प्रतीक्षा के लिए धन्यवाद। आपका सपोर्ट अनुरोध सफलतापूर्वक दर्ज कर लिया गया है।\n\nटिकट ID: #{ref}\n\nहमारी टीम आपके अनुरोध की समीक्षा करके यहीं जवाब देगी। आप अपने रजिस्टर्ड ईमेल और सपोर्ट पिन से भी वापस आ सकते हैं।\n\nआप 2–24 घंटे में अपने टिकट की स्थिति फिर से देख सकते हैं।",
+            'hi-Latn' => "Wait karne ke liye dhanyavaad. Aapki support request successfully register ho gayi hai.\n\nTicket ID: #{ref}\n\nHamari team aapki request review karke yahin reply karegi. Aap apne registered email aur Support PIN se bhi wapas aa sakte hain.\n\nAap 2–24 ghante mein apne ticket ka status dobara check kar sakte hain.",
         ],
         'ticket_registered_guest' => [
-            'en' => "Thank you for waiting. Your support request has been registered successfully.\n\nTicket ID: #{ref}\n\nOur team will review your request and reply here.\n\nYou may check back on your ticket within 24 hours.",
-            'hi' => "प्रतीक्षा के लिए धन्यवाद। आपका सपोर्ट अनुरोध सफलतापूर्वक दर्ज कर लिया गया है।\n\nटिकट ID: #{ref}\n\nहमारी टीम आपके अनुरोध की समीक्षा करके यहीं जवाब देगी।\n\nआप 24 घंटे के अंदर फिर से देख सकते हैं।",
-            'hi-Latn' => "Wait karne ke liye dhanyavaad. Aapki support request successfully register ho gayi hai.\n\nTicket ID: #{ref}\n\nHamari team aapki request review karke yahin reply karegi.\n\nAap 24 ghante ke andar dobara check kar sakte hain.",
+            'en' => "Thank you for waiting. Your support request has been registered successfully.\n\nTicket ID: #{ref}\n\nOur team will review your request and reply here.\n\nYou may check back on your ticket in 2–24 hours.",
+            'hi' => "प्रतीक्षा के लिए धन्यवाद। आपका सपोर्ट अनुरोध सफलतापूर्वक दर्ज कर लिया गया है।\n\nटिकट ID: #{ref}\n\nहमारी टीम आपके अनुरोध की समीक्षा करके यहीं जवाब देगी।\n\nआप 2–24 घंटे में फिर से देख सकते हैं।",
+            'hi-Latn' => "Wait karne ke liye dhanyavaad. Aapki support request successfully register ho gayi hai.\n\nTicket ID: #{ref}\n\nHamari team aapki request review karke yahin reply karegi.\n\nAap 2–24 ghante mein dobara check kar sakte hain.",
         ],
         'ticket_existing' => [
             'en' => 'Your request is already with our team as ticket {ref}. They will reply in this chat.',

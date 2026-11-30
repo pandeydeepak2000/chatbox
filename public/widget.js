@@ -159,8 +159,9 @@
       '.sys{background:#E3F4D3;font-size:12.5px;max-width:100%;text-align:center;border-radius:12px;padding:6px 12px;margin:8px 0;color:#0F1A16}',
       '.typing{display:inline-flex;gap:4px;padding:10px 14px;background:#fff;border:1px solid #E1E4DC;border-radius:16px;margin:4px 0 10px;align-items:center}',
       '.typing i{width:6px;height:6px;border-radius:50%;background:#9AA59F;display:inline-block;animation:ehcb 1s infinite}',
-      '.typing i:nth-child(2){animation-delay:.15s}',
-      '.typing i:nth-child(3){animation-delay:.3s}',
+      '.typing-txt{font-size:12.5px;color:#64748b;margin-right:4px}',
+      '.typing i:nth-of-type(2){animation-delay:.15s}',
+      '.typing i:nth-of-type(3){animation-delay:.3s}',
       '@keyframes ehcb{0%,100%{opacity:.3}50%{opacity:1}}',
       '.pill-row{display:flex;gap:8px;align-items:center;background:#fff;padding:10px 14px;border-top:1px solid #E1E4DC}',
       '.pill-input{border:1px solid #CDD3CA;border-radius:999px;padding:10px 16px;font-size:14px;background:#fff;color:#0F1A16;flex:1}',
@@ -441,6 +442,7 @@
   }
 
   function startChat(text, extra) {
+    holdReplies(0);
     S.sending = true; S.error = ''; render();
     call('POST', '/start', Object.assign({ property_key: cfg.propertyKey, visitor_token: S.visitor.token, initial_message: text, client_message_id: uid(), _bot_trap: '' }, extra || {})).then(function (r) {
       S.sending = false;
@@ -454,9 +456,20 @@
     });
   }
 
+  // Even an instant answer (FAQ, greeting) first shows "Checking…" for a moment, like a person reading the question.
+  var HOLD_MS = 1300;
+  function holdReplies(afterSeq) {
+    S.holdAfterSeq = afterSeq || 0;
+    S.holdUntil = Date.now() + HOLD_MS;
+    clearTimeout(S.holdTimer);
+    S.holdTimer = setTimeout(function () { S.holdUntil = 0; render(); }, HOLD_MS + 30);
+  }
+  function isHolding() { return !!S.holdUntil && Date.now() < S.holdUntil; }
+
   function sendMessage(text, attachmentId) {
     var cid = uid();
     var temp = { id: 'tmp-' + cid, client_message_id: cid, sender_type: 'visitor', content: text || 'Sending attachment…', pending: true, created_at: new Date().toISOString() };
+    holdReplies(S.lastSeq);
     S.messages.push(temp); touchActivity(); render();
     var body = { property_key: cfg.propertyKey, visitor_token: S.visitor.token, conversation_id: S.conversation.id, content: text || null, attachment_id: attachmentId || null, client_message_id: cid, _bot_trap: '' };
     var attempt = function (n) {
@@ -863,7 +876,9 @@
     var wc = (S.property || {}).widget_config || {};
     var defaultStaffLabel = wc.staff_label || wc.agent_name || wc.team_name || (S.property ? ((S.property.brand || S.property.site_name) + ' Support') : 'Support Team');
 
+    var holding = isHolding();
     S.messages.forEach(function (m) {
+      if (holding && m.sender_type === 'bot' && (m.seq || 0) > S.holdAfterSeq) return; // shown once "Checking…" has run
       if (m.sender_type === 'system') {
         var sysContent = (m.content || '').replace(/\b(?:SaluteHost\s+)?Admin\b/gi, defaultStaffLabel);
         body.appendChild(h('div', { class: 'sys', text: sysContent }));
@@ -885,8 +900,9 @@
         h('div', { class: 'bub' }, label ? h('div', { class: 'lbl', text: label }) : null, mine ? h('div', { text: m.content }) : richText(m.content), att,
           h('div', { class: 'tm', text: m.failed ? 'Not sent' : (m.pending ? 'Sending…' : time(m.created_at)) }))));
     });
-    if (S.aiPending && S.handler === 'ai') {
-      var typ = h('div', { class: 'typing', 'aria-label': 'Typing' });
+    if (holding || (S.aiPending && S.handler === 'ai')) {
+      var typ = h('div', { class: 'typing', role: 'status', 'aria-label': 'Checking' });
+      typ.appendChild(h('span', { class: 'typing-txt', text: 'Checking' }));
       typ.appendChild(h('i', null));
       typ.appendChild(h('i', null));
       typ.appendChild(h('i', null));
