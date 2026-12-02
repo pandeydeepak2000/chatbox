@@ -86,6 +86,11 @@ class SupportBot
             'hi' => 'मैं यहाँ हमारी सेवाओं और सपोर्ट में आपकी मदद के लिए हूँ। क्या हमारी सेवाओं से जुड़ा कोई सवाल है जिसमें मैं आपकी मदद कर सकूँ?',
             'hi-Latn' => 'Main yahan hamari services aur support mein aapki madad ke liye hoon. Kya hamari services se juda koi sawaal hai jisme main aapki madad kar sakta hoon?',
         ],
+        'patience' => [
+            'en' => 'Thank you for your patience. Our team will look into this personally and reply to you right here.',
+            'hi' => 'आपके धैर्य के लिए धन्यवाद। हमारी टीम खुद इसे देखेगी और यहीं आपको जवाब देगी।',
+            'hi-Latn' => 'Aap thoda patience rakhiye, hamari team khud aapki baat dekh rahi hai aur yahin aapko reply karegi.',
+        ],
         'assigned' => [
             'en' => 'Your request has been assigned to our support team.',
             'hi' => 'आपका अनुरोध हमारी सपोर्ट टीम को असाइन कर दिया गया है।',
@@ -174,6 +179,16 @@ class SupportBot
             return $said <= 1 ? null : self::botReply($conversation, self::t('hello_again', $lang), ['source' => 'small_talk']);
         }
 
+        // A long back-and-forth with the assistant: the team takes it from here, so the customer is never stuck in a loop.
+        if (self::reachedMessageLimit($conversation)) {
+            $reply = self::transferSupportTeam($conversation, $message, $lang, 'message_limit', self::t('patience', $lang));
+            // While the ticket waits the assistant had been answering; after this note it stays quiet until the team replies.
+            Conversation::whereKey($conversation->id)->where('handler', 'ai')->update(['handler' => 'human', 'ai_pending_since' => null]);
+            $conversation->handler = 'human';
+
+            return $reply;
+        }
+
         if (self::wantsHuman($text)) {
             return self::transferSupportTeam($conversation, $message, $lang, 'customer_request');
         }
@@ -197,11 +212,11 @@ class SupportBot
             return self::botReply($conversation, $faq->answer . self::t('faq_footer', $lang), ['source' => 'faq', 'faq_id' => $faq->id]);
         }
 
-        // Not a general chatbot: an unmistakably unrelated question (sport, politics, jokes...) with no service signal and
-        // no matching approved knowledge is politely redirected. No AI call, no ticket, no senior-support countdown.
+        // Something the assistant has no approved answer for and that is not about our services: the team takes it
+        // (live window, then a ticket). No AI call, and the customer is never brushed off.
         if (! self::isGreetingOnly($text) && ServiceScope::isOffTopic($text, $conversation->property)
             && ! KnowledgeSearch::search($conversation->property->tenant_id, $conversation->property_id, $text, 1)) {
-            return self::botReply($conversation, self::t('out_of_scope', $lang), ['source' => 'out_of_scope']);
+            return self::transferSupportTeam($conversation, $message, $lang, 'out_of_scope');
         }
 
         if ($block === false) {
@@ -250,6 +265,10 @@ class SupportBot
             }
             if (Message::where('conversation_id', $c->id)->where('sender_type', 'agent')->exists()) {
                 return false; // a person already talked here
+            }
+            if (\App\Models\Escalation::where('conversation_id', $c->id)->where('reason', 'message_limit')->exists()
+                || Message::where('conversation_id', $c->id)->where('sender_type', 'bot')->where('metadata->reason', 'message_limit')->exists()) {
+                return false; // the customer was told the team will reply: the assistant does not jump back in
             }
             $c->forceFill(['handler' => 'ai'])->save();
             $conversation->handler = 'ai';
@@ -302,10 +321,30 @@ class SupportBot
         if (! $r['created'] && ! $r['escalation'] && $r['ticket']) {
             $text = ($prefix !== '' ? $prefix . "\n\n" : '') . self::t('ticket_existing', $lang, ['ref' => $r['ticket']->reference]);
 
-            return self::botReply($conversation, $text, ['source' => 'ticket_existing', 'ticket_id' => $r['ticket']->id], true);
+            return self::botReply($conversation, $text, ['source' => 'ticket_existing', 'ticket_id' => $r['ticket']->id, 'reason' => $source], true);
         }
 
         return Message::where('conversation_id', $conversation->id)->where('sender_type', 'bot')->orderByDesc('seq')->first();
+    }
+
+    /** Customer messages the assistant may answer in one stretch before the team takes over ("10–15 messages"). */
+    public const MESSAGE_LIMIT = 12;
+
+    /**
+     * Counts the customer's messages since the team was last involved (a staff reply, a handover or a ticket notice),
+     * so each stretch of assistant-only chat gets at most one patience note.
+     */
+    private static function reachedMessageLimit(Conversation $conversation): bool
+    {
+        $boundary = (int) Message::where('conversation_id', $conversation->id)
+            ->where(function ($q) {
+                $q->where('sender_type', 'agent')
+                    ->orWhere(fn ($b) => $b->where('sender_type', 'bot')->where(fn ($s) => $s
+                        ->where('metadata->source', 'handover')->orWhere('metadata->source', 'ticket')->orWhere('metadata->source', 'ticket_existing')));
+            })
+            ->max('seq');
+
+        return Message::where('conversation_id', $conversation->id)->where('sender_type', 'visitor')->where('seq', '>', $boundary)->count() >= self::MESSAGE_LIMIT;
     }
     public static function transferSeniorDepartment(Conversation $conversation, Message $message, string $lang, string $source, string $prefix = '', string $category = 'general', ?array $summary = null): ?Message
     {

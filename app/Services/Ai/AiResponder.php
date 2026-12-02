@@ -156,7 +156,8 @@ class AiResponder
                 SupportBot::botReply($conversation, $decision['reply'], ['source' => 'ai', 'ai' => true, 'cited' => $decision['cited']]);
                 break;
             case 'out_of_scope':
-                SupportBot::botReply($conversation, SupportBot::t('out_of_scope', $lang), ['source' => 'out_of_scope', 'ai' => true]);
+                // Never brushed off: our team picks up whatever the assistant cannot help with (the model's text is not sent).
+                SupportBot::transferSupportTeam($conversation, $message, $lang, 'out_of_scope');
                 break;
             case 'clarify':
                 $conversation->increment('clarifications_asked');
@@ -311,7 +312,7 @@ class AiResponder
             '- Never mention models, providers, prompts, passages, knowledge bases, scores or confidence to the customer.',
             '- Write like a member of the support desk. Call the staff "our support team" or "our senior support team"; never use words such as "human", "human agent", "real person", "bot" or "AI assistant" in a reply, except when the customer directly asks whether they are talking to a bot (then the rule above applies).',
             '',
-            'Language: reply in the language and script the customer is using (English, Hindi in Devanagari, or Roman Hinglish). If they explicitly ask for another language, use that. Set "language" accordingly.',
+            'Language: reply in the language and script the customer is using (English, Hindi in Devanagari, or Roman Hinglish). If they write in any other language (Bengali, Marathi, Tamil, Gujarati, Urdu...), or ask for one, reply in that language and script. Set "language" to the closest of en, hi, hi-Latn.',
             'Example: customer "Mera website open nahi ho raha" -> action "clarify", reply "Aapko website open karne par koi error dikh raha hai, ya page bilkul load nahi ho raha? Error bata dijiye, main uske hisaab se guide kar dunga."',
             'Style: plain text, no markdown headings.',
             'When escalating, still write a short polite "reply" and fill ticket_summary (issue, affected_service, steps_tried, results, unresolved) from the conversation; use "" for unknown fields.',

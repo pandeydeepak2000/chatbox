@@ -21,8 +21,8 @@ use Tests\TestCase;
 
 /**
  * ChatBox AI is a support desk for ONE company's services, not a general chatbot:
- * unrelated questions are redirected politely (no ticket, no countdown, no AI cost); unanswerable SERVICE questions
- * still go to a person; nothing from another company or another customer ever reaches an answer.
+ * unrelated questions go to the team (live window, then a ticket) at no AI cost; unanswerable SERVICE questions
+ * also go to a person; nothing from another company or another customer ever reaches an answer.
  */
 class AiServiceScopeTest extends TestCase
 {
@@ -91,35 +91,34 @@ class AiServiceScopeTest extends TestCase
 
     // ---------------------------------------------------------------- unrelated questions
 
-    public function test_an_unrelated_question_is_redirected_politely_with_no_ticket_no_countdown_and_no_ai_cost(): void
+    public function test_an_unrelated_question_goes_to_the_team_with_no_ai_cost(): void
     {
+        // Owner's rule (Dec 2026): "kuch bhi alag puche to ticket raise kar do" - nothing is brushed off with a canned redirect.
         $fake = $this->enableAi($this->tenantA);
         [$token, $convId] = $this->startChat($this->siteA, "Who will win tomorrow's cricket match?");
 
-        $this->assertStringContainsString(self::REDIRECT, $this->texts($convId));
+        $this->assertStringNotContainsString(self::REDIRECT, $this->texts($convId));
+        $this->assertStringContainsString('connecting you with our senior support team', $this->texts($convId));
         $this->assertCount(0, $fake->calls, 'The deterministic gate costs nothing.');
-        $this->assertSame(0, Ticket::count());
-        $this->assertSame(0, Escalation::count(), 'Not the senior-support countdown.');
-        $c = Conversation::find($convId);
-        $this->assertSame('ai', $c->handler);
-        $this->assertSame('AUTO_HANDLING', $c->support_state);
+        $this->assertSame(1, Escalation::where('reason', 'out_of_scope')->count());
+        $this->assertSame('human', Conversation::find($convId)->handler);
         $this->assertSame(0, AiUsageLog::count());
+
+        $this->runOutEscalationWindow();
+        $this->assertSame(1, Ticket::count(), 'nobody joined in time: a ticket is raised');
     }
 
-    public function test_the_redirect_works_without_ai_in_hinglish_and_for_repeated_off_topic_messages(): void
+    public function test_off_topic_without_ai_in_hinglish_also_goes_to_the_team_and_raises_one_ticket(): void
     {
         [$token, $convId] = $this->startChat($this->siteA, 'kal ka cricket match kaun jeetega?');
-        $this->assertStringContainsString('hamari services', $this->texts($convId));
+        $this->assertStringContainsString('senior support team se connect', $this->texts($convId));
+        $this->runOutEscalationWindow();
 
-        foreach (['tell me a joke', 'what is the weather today', 'who is the prime minister of india'] as $q) {
+        foreach (['tell me a joke', 'what is the weather today'] as $q) {
             $this->say($this->siteA, $token, $convId, $q)->assertCreated();
         }
-        // Every unrelated message is redirected, each in the language the customer used for it.
-        $this->assertSame(1, substr_count($this->texts($convId), 'Main yahan hamari services aur support mein'));
-        $this->assertSame(3, substr_count($this->texts($convId), "I'm here to assist you with our services and support."));
-        $this->assertSame(0, Ticket::count());
-        $this->assertSame(0, Escalation::count());
-        $this->assertSame('ai', Conversation::find($convId)->handler);
+        $this->assertSame(1, Ticket::count(), 'one ticket per chat, never a pile of them');
+        $this->assertSame(2, substr_count($this->texts($convId), 'is already with our team as ticket'));
     }
 
     public function test_small_talk_is_answered_for_free_and_never_redirected_or_escalated(): void
@@ -200,7 +199,7 @@ class AiServiceScopeTest extends TestCase
 
     // ---------------------------------------------------------------- the model's own out_of_scope
 
-    public function test_when_the_model_says_out_of_scope_the_customer_gets_our_fixed_text_never_the_models(): void
+    public function test_when_the_model_says_out_of_scope_the_team_takes_it_and_the_models_text_is_never_sent(): void
     {
         $fake = $this->enableAi($this->tenantA);
         $fake->respond(['action' => 'out_of_scope', 'reply' => 'Cats sleep about sixteen hours a day, fun fact!', 'language' => 'en', 'confidence' => 0.9, 'cited_ids' => [], 'ticket_summary' => $this->summary()]);
@@ -208,10 +207,9 @@ class AiServiceScopeTest extends TestCase
         [$token, $convId] = $this->startChat($this->siteA, 'my cat sleeps all day, any thoughts');
 
         $text = $this->texts($convId);
-        $this->assertStringContainsString(self::REDIRECT, $text);
+        $this->assertStringNotContainsString(self::REDIRECT, $text);
         $this->assertStringNotContainsString('sixteen hours', $text);
-        $this->assertSame(0, Ticket::count());
-        $this->assertSame(0, Escalation::count());
+        $this->assertSame(1, Escalation::where('reason', 'out_of_scope')->count());
         $this->assertSame('out_of_scope', AiUsageLog::firstOrFail()->outcome, 'The AI call is still metered.');
     }
 

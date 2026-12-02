@@ -120,5 +120,7 @@ Schedule::command('chatbox:process-ai')->everyMinute()->withoutOverlapping(5);
 Schedule::command('chatbox:ai-regression')->dailyAt('03:30')->timezone('Asia/Kolkata');
 Schedule::command('queue:work --stop-when-empty --max-time=50 --tries=2 --timeout=45')->everyMinute()->withoutOverlapping(2);
 Schedule::command('chatbox:daily-digest')->dailyAt('10:00')->timezone('Asia/Kolkata');
+// Nightly: re-read salutehost.com into approved assistant knowledge (unchanged pages are skipped, so it is cheap).
+Schedule::command('chatbox:crawl-site --url=https://salutehost.com')->dailyAt('04:15')->timezone('Asia/Kolkata')->withoutOverlapping(60);
 Schedule::command('sanctum:prune-expired --hours=24')->daily();
 Schedule::command('queue:prune-failed --hours=168')->daily();

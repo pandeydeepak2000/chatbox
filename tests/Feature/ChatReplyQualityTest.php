@@ -177,6 +177,44 @@ class ChatReplyQualityTest extends TestCase
         }
     }
 
+    public function test_after_twelve_messages_with_the_assistant_the_team_takes_over_with_a_patience_note(): void
+    {
+        $asks = ['web hosting plans', 'n8n automation vps', 'domain price', 'how to buy domain', 'hermes plan price', 'seo services',
+            'website development cost', 'n8n price', 'cheapest domain', 'i want to purchase hosting'];
+        [$token, $convId] = $this->startChat($this->salute, 'hosting plans kya hai'); // message 1, then 10 more
+        foreach ($asks as $q) {
+            $this->travel(4)->seconds(); // a real customer's pace (the widget allows 20 messages a minute)
+            $r = $this->say($this->salute, $token, $convId, $q)->assertCreated();
+            $this->assertSame('faq', $r->json('bot_reply.metadata.source'), "answered from the FAQ: {$q}");
+        }
+        $this->assertSame(0, \App\Models\Escalation::count(), '11 messages: the assistant is still answering');
+
+        $r = $this->say($this->salute, $token, $convId, 'web hosting plans')->assertCreated();
+        $this->assertStringContainsString('Thank you for your patience. Our team will look into this personally', (string) $r->json('bot_reply.content'));
+        $this->assertSame(1, \App\Models\Escalation::where('reason', 'message_limit')->count());
+
+        // The ticket follows; afterwards the assistant does not jump back in - the team replies.
+        $this->runOutEscalationWindow();
+        $this->assertSame(1, \App\Models\Ticket::count());
+        $this->say($this->salute, $token, $convId, 'i want domain')->assertCreated()->assertJsonPath('bot_reply', null);
+    }
+
+    public function test_the_patience_note_is_in_the_customers_language_and_also_ends_the_wait_after_a_ticket(): void
+    {
+        [$token, $convId] = $this->startChat($this->salute, 'discount chahiye talk to agent');
+        $this->runOutEscalationWindow();
+        for ($i = 0; $i < SupportBot::MESSAGE_LIMIT - 1; $i++) {
+            $this->travel(20)->seconds(); // the widget refuses the same text 3 times within 15 s
+            $this->say($this->salute, $token, $convId, 'mujhe domain chiaye')->assertCreated()->assertJsonPath('bot_reply.metadata.source', 'faq');
+        }
+        $this->travel(4)->seconds();
+        $r = $this->say($this->salute, $token, $convId, 'mujhe hosting chahiye')->assertCreated();
+        $this->assertStringContainsString('Aap thoda patience rakhiye, hamari team', (string) $r->json('bot_reply.content'));
+        $this->assertSame(1, \App\Models\Ticket::count());
+
+        $this->say($this->salute, $token, $convId, 'mujhe domain chiaye')->assertCreated()->assertJsonPath('bot_reply', null);
+    }
+
     public function test_without_ai_a_hinglish_customer_still_gets_the_approved_faq(): void
     {
         [, $convId] = $this->startChat($this->salute, 'ai agent hosting me kya hai, agent se kya kar sakte hai');
