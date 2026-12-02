@@ -46,7 +46,7 @@ class SupportBot
         ['/\b(mark|update)\b.*\b(paid|payment)\b|\bpayment\b.*\b(not\s+(updated|reflect|showing)|deducted|failed)\b|\b(paid|payment\s+done)\b.*\b(invoice|unpaid|pending)\b/i', 'billing', 'payments'],
         ['/\b(renew|extend)\b.*\b(domain|hosting|service|plan|my)\b|\b(domain|hosting)\b.*\brenew\b/i', 'domain', 'renewals'],
         ['/\b(change|update|point|set)\b.*\b(dns|nameserver|name\s*server|a\s+record|mx|cname)\b/i', 'domain', 'DNS changes'],
-        ['/\b(suspend|unsuspend|cancel|terminate|delete)\b.*\b(account|hosting|service|domain|server|plan)\b/i', 'account', 'account changes'],
+        ['/\b(suspend|unsuspend|cancel|terminate|delete)\b.*\b(account|hosting|service|domain|server|plan)\b|\b(account|hosting|service|domain|server|plan)\b.*\b(cancel|terminate|delete|band\s+kar\w*)\b/i', 'account', 'account changes'],
         ['/\b(reset|change)\b.*\b(cpanel|hosting|server|root|ftp|email|client\s*area|whm)\b.*\b(password|credential|login)\b|\b(cpanel|root|whm)\s+password\b.*\b(reset|change|bhul|forgot)/i', 'technical', 'credential resets'],
     ];
 
@@ -189,8 +189,22 @@ class SupportBot
             return $reply;
         }
 
+        // "customer care number", "kisi se phone pe baat karni hai": they asked HOW to reach us, so the number is the answer.
+        if (preg_match('/\b(number|nambar|no|phone|mobile|call|whats\s*app?|helpline|customer\s+care)\b|नंबर|फोन|फ़ोन/iu', $text)
+            && ($contact = self::faqMatch($conversation->property, $text)) && preg_match('/\b(contact|phone)\b/i', $contact->question)) {
+            return self::botReply($conversation, $contact->answer, ['source' => 'faq', 'faq_id' => $contact->id]);
+        }
+
         if (self::wantsHuman($text)) {
             return self::transferSupportTeam($conversation, $message, $lang, 'customer_request');
+        }
+
+        // "refund milega kya?", "is there a money back guarantee?" ask about the POLICY: answered from the approved FAQ.
+        // "mujhe refund chahiye" asks for an action and still goes to the team.
+        if (preg_match('/\b(policy|guarantee|milega\s+kya|milta\s+hai|mil\s+sakta|kitne\s+din|is\s+there|do\s+you|can\s+i\s+get|eligible)\b|नीति|मिलेगा/iu', $text)
+            && preg_match('/\b(refund|money\s*back|paisa\s+wapa?s|paise\s+wapa?s)\b|रिफंड|पैसा\s+वापस/iu', $text)
+            && ($policy = self::faqMatch($conversation->property, $text)) && preg_match('/refund|money.?back/i', $policy->question)) {
+            return self::botReply($conversation, $policy->answer, ['source' => 'faq', 'faq_id' => $policy->id]);
         }
 
         if ($restricted = self::restrictedAction($text)) {
@@ -398,7 +412,9 @@ class SupportBot
     public static function smallTalk(string $text): ?string
     {
         $t = trim($text);
-        if (preg_match('/^\s*(thanks|thank\s*you(\s+(so|very)\s+much)?|thx|dhanyavaa?d|dhanyawad|shukriya|धन्यवाद|शुक्रिया)[\s!.,]*$/iu', $t)) {
+        // "thanks bhai", "ok thank you sir", "thank u ji": a polite word around the thanks is still just thanks.
+        $polite = '(\s+(bhai|bhaiya|sir|ji|bro|dost|yaar|madam|ma\'?am|team|a\s+lot|so\s+much|जी|भाई|सर))*';
+        if (preg_match('/^\s*((ok|okay|achha|accha)\s+)?(thanks|thank\s*(you|u)(\s+(so|very)\s+much)?|thnx|thx|ty|dhanyavaa?d|dhanyawad|shukriya|धन्यवाद|शुक्रिया)' . $polite . '[\s!.,]*$/iu', $t)) {
             return 'thanks';
         }
         if (preg_match('/^\s*(bye(\s+bye)?|goodbye|good\s*night|see\s+you(\s+later)?|alvida|tata|ok\s+bye|thanks?\s+bye)[\s!.,]*$/iu', $t)) {
@@ -541,8 +557,25 @@ class SupportBot
 
     /** [customer asks about (regex), FAQ question/category is about (regex), score boost]. */
     private const INTENT_BOOSTS = [
+        // "sales team ka number kya hai", "whatsapp number", "call kaise kare": the contact details, not a product FAQ.
+        ['/\b(number|nambar|numbr|phone|mobile|call|contact|contect|helpline|sampark|baat)\b|\bwhats\s*app?\s+(no|number)\b|\bnumber\b.*\bwhats\s*app?\b|नंबर|नम्बर|फोन|फ़ोन|संपर्क|कॉल|व्हाट्सएप/iu', '/\b(contact|phone)\b/i', 1.6],
+        // Customer test, 2 Dec 2026: each line below fixes a question that got the wrong FAQ.
+        ['/\b(rank|ranking|google|traffic)\b/i', '/\bseo\b/i', 1.2],                                         // "google pe rank kaise aaye"
+        ['/\bfree\s+domain\b|\bdomain\s+free\b/i', '/\bhosting\s+plans\b/i', 1.4],                          // free domain comes with yearly hosting
+        ['/\bemail\b.*\b(bana\w*|create|new|id)\b|\b(bana\w*|create)\b.*\bemail\b/i', '/\bemail\s+address\b/i', 1.4], // "email id banani hai"
+        ['/\b(konsa|kaunsa|kaun\s*sa|which|best|suggest)\b.*\bplan\b|\bplan\b.*\b(konsa|kaunsa|which)\b/i', '/\bhosting\s+plans\b/i', 1.2],
+        ['/\b(activat\w*|activ|how\s+long|delivery|kitni\s+der|kitne\s+time|kab\s+tak|kab\s+milega)\b/i', '/\bactivat/i', 1.4],
+        ['/\b(kitne\s+saal|kab\s+se|kaun\s+chala\w*|company\s+(kaun|ke\s+baare|kitni)|about\s+(you|us|the\s+company)|who\s+are\s+you|how\s+old|years?\s+in\s+business|owner|malik|experience)\b/i', '/\babout\b/i', 1.4],
+        ['/\b(office|address|pata|kahan|kaha|location)\b/i', '/\bcontact\b/i', 1.0],
+        ['/\b(aapk[aie]|apk[aie]|your|company\s+k[aie]|support|sales)\b.*\be?mail(\s*id)?\b|\be?mail(\s*id)?\b.*\b(aapk[aie]|apk[aie]|your)\b/i', '/\bcontact\b/i', 2.0], // "mail id kya hai aapki"
+        ['/\bwebsite\b.*\b(ban\w*|develop\w*|design\w*)\b|\b(ecommerce|e-commerce|online\s+store)\b/i', '/\bbuild websites\b/i', 1.4],
+        ['/^(?!.*\b(vps|n8n|hermes|agent|seo|domain|email|ban\w*)\b).*\bplans?\b/i', '/\bhosting\s+plans\b/i', 1.2], // a plan with no product named = hosting
+        ['/\b(want|need|chahiye|chahie|chaiye|lena|leni|purchase)\b/i', '/\bhosting\s+plans\b/i', 0.8],      // "wordpress hosting chahiye"
+        // A problem report ("site slow hai", "email nahi aa raha") needs an FAQ that is about fixing something; others step back.
+        ['/\b(slow|down|error|not\s+working|nahi\s+(chal|khul|aa|ho|mil)\w*|band\s+hai|kharab|issue|problem|dikk?at)\b/i', '/^(?!.*\b(error|fix|why|troubleshoot|slow|down|not\s+working|issue|problem)\b)/s', -2.5],
+        ['/\bslow\b/i', '/^(?!.*\b(slow|speed|performance)\b)/s', -1.5],                                    // slowness is not an error page
         // "i want a domain", "mujhe domain chahiye", "sabse sasta": a buying intent is best met by the FAQ that lists options and prices.
-        ['/\b(want|need|chahiye|chahie|chaiye|chiaye|chahiya|lena|leni|cheap|cheapest|sasta|sasti|saste|sabse|rate|rates)\b/iu', '/\b(price|prices|pricing|extensions?)\b/i', 0.8],
+        ['/\b(want|need|chahiye|chahie|chaiye|chiaye|chahiya|lena|leni|cheap|cheapest|sasta|sasti|saste|sabse|rate|rates|kitna|kitne|kitni|kimat|keemat)\b|चाहिए|सस्ता|सस्ते|सबसे|कीमत|दाम|कितने|कितना/iu', '/\b(price|prices|pricing|extensions?)\b/i', 0.8],
         ['/\b(plan|plans|price|pricing|cost|kitna|kimat)\b/i', '/\b(plan|plans|price|pricing|cost|package)\b/i', 0.6],
         ['/\b(editor|login|canvas|access|open|khol)\b/i', '/\b(editor|login|canvas|access|sign\s*in)\b/i', 0.8],
         ['/\b(webhook|telegram|whatsapp)\b/i', '/\b(webhook|telegram|whatsapp)\b/i', 1.2],

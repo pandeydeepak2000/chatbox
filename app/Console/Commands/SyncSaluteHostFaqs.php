@@ -366,7 +366,15 @@ class SyncSaluteHostFaqs extends Command
             [
                 'category' => 'Billing & Wallet',
                 'question' => 'What is SaluteHost refund policy and 7-Day Money-Back Guarantee?',
-                'answer'   => "SaluteHost provides a customer-first, transparent refund policy:\n\n• **Web & Cloud Hosting:** All shared and cloud hosting packages are backed by a **7-Day Unconditional Money-Back Guarantee**. If you are not satisfied with performance, open a support ticket within 7 days of purchase for a 100% refund.\n• **Domains & Registry Addons:** Domain registrations and renewals are strictly non-refundable once processed, as registry authorities (.in, .com, ICANN) immediately lock the registration fee upon allocation.\n• **Processing Time:** Approved refunds are processed back to your original payment method or credited to your SaluteHost Wallet within 2 to 5 business days.",
+                'answer'   => 'Our refund policy, in short (full text at `salutehost.com/refund`):
+
+• **Web & Cloud Hosting:** you can cancel anytime. Pro-rated refunds for unused whole billing months are available after review by our team.
+• **Domains:** registration and renewal fees are non-refundable once the domain is registered, because the registry charges them immediately. Exception: a full refund if registration or transfer fails because of an error on our side.
+• **Website development:** full refund before the project starts (minus non-recoverable fees), and a 48-hour cancellation window after ordering. Work already completed is non-refundable.
+• **How to request:** from your Client Dashboard or by email to refunds@salutehost.com or support@salutehost.com, with your order number, the service and the reason.
+• **Timeline:** reviewed within 2–3 business days; approved refunds reach your original payment method or SaluteHost Wallet in 5–10 business days.
+
+If you want to request a refund for a specific order, tell me and I\'ll pass it to our billing team.',
                 'order'    => 28,
             ],
 
@@ -392,8 +400,48 @@ class SyncSaluteHostFaqs extends Command
             [
                 'category' => 'Support & Troubleshooting',
                 'question' => 'Do you provide free website migration and 24/7 live human assistance?',
-                'answer'   => "Yes! SaluteHost offers complimentary website migration and 24/7 live technical support:\n\n• **Free Website Migration:** We transfer your cPanel backup, WordPress websites, databases, and emails from your previous hosting provider to SaluteHost completely free with zero downtime. Simply open a support ticket with your previous provider's cPanel login details.\n• **24/7 Live Support Channels:**\n  1. **Live Chat:** Type \"Talk to Agent\" or click the chat bubble right here on the website to connect with an engineer.\n  2. **WhatsApp Support:** Reach our senior technical team on WhatsApp at **+91 9709910760** for fast responses.\n  3. **Ticket Desk:** Create a formal ticket via **Client Portal > Support Tickets** for detailed technical troubleshooting.",
+                'answer'   => "Yes! SaluteHost offers complimentary website migration and 24/7 live technical support:\n\n• **Free Website Migration:** We transfer your cPanel backup, WordPress websites, databases, and emails from your previous hosting provider to SaluteHost completely free with zero downtime. Simply open a support ticket with your previous provider's cPanel login details.\n• **24/7 Live Support Channels:**\n  1. **Live Chat:** Type \"Talk to Agent\" or click the chat bubble right here on the website to connect with an engineer.\n  2. **WhatsApp Support:** Reach our team on WhatsApp or call **+91 76888 55600** (Mon–Sat, 9:00 AM – 7:00 PM IST), or email **support@salutehost.com**.\n  3. **Ticket Desk:** Create a formal ticket via **Client Portal > Support Tickets** for detailed technical troubleshooting.",
                 'order'    => 32,
+            ],
+            [
+                'category' => 'Contact & Sales',
+                'question' => 'How can I contact the SaluteHost sales or support team (phone number, WhatsApp, email, office)?',
+                'answer'   => "You can reach our team directly:
+
+📞 **Phone / helpline:** +91 76888 55600 (Mon–Sat, 9:00 AM – 7:00 PM IST)
+💬 **WhatsApp:** +91 76888 55600 (wa.me/917688855600), fast help for sales and billing
+✉️ **Sales:** sales@salutehost.com
+✉️ **Support:** support@salutehost.com (monitored 24/7)
+🎫 **Ticket:** Client Portal > Support Tickets
+
+You can also keep chatting here and our team will reply in this chat. More at `salutehost.com/contact`.",
+                'order'    => 33,
+            ],
+            [
+                'category' => 'Contact & Sales',
+                'question' => 'About SaluteHost: who runs the company, how many years in business and what do you offer?',
+                'answer'   => 'SaluteHost is run by **SaluteHost Private Limited**, an Indian company offering:
+
+• Domain registration and transfer
+• Shared and cloud (NVMe) web hosting
+• Hermes AI Agent VPS and n8n Automation VPS
+• Website development and SEO
+
+Our team brings **4+ years of combined experience**, with 24/7 support, a 99.9% uptime commitment and transparent pricing with no hidden fees. Meet the team at `salutehost.com/sales` or read more at `salutehost.com/about`.',
+                'order'    => 34,
+            ],
+            [
+                'category' => 'Billing & Payments',
+                'question' => 'How fast are services activated (activation and delivery time)?',
+                'answer'   => 'Most services are ready within minutes of payment:
+
+• **Domains:** registered in real time; nameservers and registry records are active within about 60 seconds of checkout.
+• **Shared and cloud hosting:** instant activation; your cPanel login details arrive by email.
+• **Hermes AI Agent VPS and n8n VPS:** deployed in under 60 seconds.
+• **Website development and SEO:** timelines are agreed per project when you order.
+
+If something has not activated after payment, share your order or invoice number here and our team will check it.',
+                'order'    => 35,
             ],
         ];
     }

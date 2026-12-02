@@ -336,6 +336,21 @@ class CrawlSiteCommand extends Command
         return $root . $dir . '/' . $href;
     }
 
+    /** Cloudflare e-mail obfuscation: first byte is the key, each following byte XOR key. */
+    private static function cfDecode(string $hex): ?string
+    {
+        if (! preg_match('/^(?:[0-9a-f]{2}){2,}$/i', $hex)) {
+            return null;
+        }
+        $key = hexdec(substr($hex, 0, 2));
+        $out = '';
+        for ($i = 2; $i < strlen($hex); $i += 2) {
+            $out .= chr(hexdec(substr($hex, $i, 2)) ^ $key);
+        }
+
+        return filter_var($out, FILTER_VALIDATE_EMAIL) ? $out : null;
+    }
+
     /**
      * Readable text of an HTML page: headings start a new paragraph, menus/scripts/forms are dropped.
      * The footer (contact details, address) is kept for the home page only, so it is not repeated on every page.
@@ -368,6 +383,20 @@ class CrawlSiteCommand extends Command
                 $el->textContent = $m[1];
             }
         }
+        // Cloudflare hides e-mail addresses from robots ("[email protected]"); the real address is XOR-encoded in the page.
+        foreach (iterator_to_array($xp->query('//*[@data-cfemail] | //a[contains(@href, "/cdn-cgi/l/email-protection#")]')) as $el) {
+            $hex = $el->getAttribute('data-cfemail') ?: substr(strrchr($el->getAttribute('href'), '#') ?: '', 1);
+            if (($email = self::cfDecode($hex)) !== null) {
+                $el->textContent = $email;
+            }
+        }
+        // WhatsApp / phone links often show only "Chat on WhatsApp →": keep the number itself.
+        foreach (iterator_to_array($xp->query('//a[contains(@href, "wa.me/") or contains(@href, "api.whatsapp.com") or starts-with(@href, "tel:")]')) as $el) {
+            if (preg_match('/(?:wa\.me\/|phone=|tel:)\+?(\d{10,15})/', $el->getAttribute('href'), $m) && ! str_contains(preg_replace('/\D/', '', $el->textContent), substr($m[1], -10))) {
+                $el->appendChild($dom->createTextNode(' (+' . $m[1] . ')'));
+            }
+        }
+
         // A struck-through old price is not the price: say so, or the assistant could quote it.
         foreach (iterator_to_array($xp->query('//*[contains(@class, "line-through")] | //del | //s')) as $el) {
             if (($t = trim($el->textContent)) !== '') {
@@ -424,6 +453,8 @@ class CrawlSiteCommand extends Command
         foreach (preg_split('/\n/u', $out) as $line) {
             $para = str_contains($line, "\x01");
             $line = trim(preg_replace('/[ \t\x{00A0}\x01]+/u', ' ', $line), " |\t");
+            // Mobile + desktop copies of the same text side by side: "Review within Review within 2-3 days".
+            $line = preg_replace('/(?<!\w)(\S.{5,}?)\s?\1(?!\w)/u', '$1', $line);
             if ($para && $lines && end($lines) !== '') {
                 $lines[] = '';
             }

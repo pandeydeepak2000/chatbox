@@ -62,6 +62,33 @@ class ChatReplyQualityTest extends TestCase
             'n8n price' => 'n8n Automation VPS plans and prices',
             'website development cost' => 'build websites',
             'seo services' => 'SEO services',
+            // As in the 2 Dec screenshot: the site lists the helpline, the assistant did not know it.
+            'slae team ka number kya hai' => 'contact the SaluteHost sales or support team',
+            'sales team ka number kya hai' => 'contact the SaluteHost sales or support team',
+            'whatsapp number' => 'contact the SaluteHost sales or support team',
+            'contact number' => 'contact the SaluteHost sales or support team',
+            'aapse baat kaise kare phone pe' => 'contact the SaluteHost sales or support team',
+            'sales email id' => 'contact the SaluteHost sales or support team',
+            'n8n whatsapp bot kaise banaye' => 'Webhooks, Telegram Bots, and WhatsApp',
+            // Customer test rounds, 2 Dec 2026 (85 real-style questions, AI off as on production).
+            'call karna hai' => 'contact the SaluteHost sales',
+            'mail id kya hai aapki' => 'contact the SaluteHost sales',
+            'aapka office kaha hai' => 'contact the SaluteHost sales',
+            'आपका नंबर क्या है' => 'contact the SaluteHost sales',
+            'google pe rank kaise aaye' => 'SEO services',
+            'website kitne din me ban jayegi' => 'build websites',
+            '1 website ke liye konsa plan' => 'web hosting plans',
+            'sasta plan batao' => 'web hosting plans',
+            'free domain milega kya hosting ke saath' => 'web hosting plans',
+            'domain kitne ka hai .in' => 'domain prices',
+            'सबसे सस्ता डोमेन कौन सा है' => 'domain prices',
+            'mera domain dusre company me hai shift karna hai' => 'transfer my domain',
+            'डोमेन ट्रांसफर करना है' => 'transfer my domain',
+            'email id banani hai apne domain ki' => 'create a professional email',
+            'payment kaise kare upi se' => 'payment methods',
+            'how long does activation take' => 'activated',
+            'aap log kitne saal se ho' => 'About SaluteHost',
+            'company kaun chalata hai' => 'About SaluteHost',
         ];
         foreach ($cases as $ask => $expected) {
             $faq = SupportBot::faqMatch($this->salute, $ask);
@@ -213,6 +240,57 @@ class ChatReplyQualityTest extends TestCase
         $this->assertSame(1, \App\Models\Ticket::count());
 
         $this->say($this->salute, $token, $convId, 'mujhe domain chiaye')->assertCreated()->assertJsonPath('bot_reply', null);
+    }
+
+    public function test_customer_test_round_replies_through_the_real_chat(): void
+    {
+        $source = function (string $ask, int $n): array {
+            $this->travel(4)->seconds();
+            $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.' . $n]);
+            [, $convId] = $this->startChat($this->salute, $ask);
+            $bot = Message::where('conversation_id', $convId)->where('sender_type', 'bot')->orderByDesc('seq')->first();
+
+            return [$bot?->metadata['source'] ?? null, (string) $bot?->content];
+        };
+
+        // Asking for the number is answered with the number, not a transfer.
+        [$s, $text] = $source('kisi se phone pe baat karni hai', 1);
+        $this->assertSame('faq', $s);
+        $this->assertStringContainsString('+91 76888 55600', $text);
+        [$s] = $source('customer care number', 2);
+        $this->assertSame('faq', $s);
+
+        // A question about the refund POLICY is answered; asking FOR a refund goes to the team.
+        [$s, $text] = $source('paisa wapas milega kya', 3);
+        $this->assertSame('faq', $s);
+        $this->assertStringContainsString('5–10 business days', $text);
+        [$s] = $source('mujhe refund chahiye order 123 ka', 4);
+        $this->assertSame('handover', $s);
+        [$s] = $source('plan cancel karna hai', 5);
+        $this->assertSame('handover', $s, 'a cancellation request is for the team');
+
+        // Problem reports are never answered with a sales or how-to-create FAQ.
+        foreach (['site bahut slow hai', 'email nahi aa raha', 'mail send nahi ho raha'] as $i => $ask) {
+            [$s] = $source($ask, 10 + $i);
+            $this->assertSame('clarify', $s, $ask);
+        }
+
+        foreach (['thanks bhai', 'ok thank you sir', 'धन्यवाद जी'] as $i => $ask) {
+            [$s] = $source($ask, 20 + $i);
+            $this->assertSame('small_talk', $s, $ask);
+        }
+    }
+
+    public function test_site_reader_decodes_hidden_emails_whatsapp_links_and_doubled_text(): void
+    {
+        $html = '<html><body><p>Email <a href="/cdn-cgi/l/email-protection#24575154544b5650645745485150414c4b57500a474b49"><span class="__cf_email__" data-cfemail="43303633332c31370330222f3637262b2c30376d202c2e">[email&#160;protected]</span></a></p>'
+            . '<p><a href="https://wa.me/917688855600">Chat on WhatsApp →</a></p><p><span>Review within</span> <span>Review within</span> 2-3 business days</p></body></html>';
+        [, $text] = \App\Console\Commands\CrawlSiteCommand::pageText($html);
+
+        $this->assertStringContainsString('support@salutehost.com', $text);
+        $this->assertStringNotContainsString('protected', $text);
+        $this->assertStringContainsString('Chat on WhatsApp → (+917688855600)', $text);
+        $this->assertStringContainsString('Review within 2-3 business days', $text);
     }
 
     public function test_without_ai_a_hinglish_customer_still_gets_the_approved_faq(): void

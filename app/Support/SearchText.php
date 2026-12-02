@@ -9,7 +9,7 @@ namespace App\Support;
 class SearchText
 {
     private const STOP = [
-        'the', 'is', 'are', 'was', 'were', 'be', 'been', 'how', 'to', 'what', 'can', 'i', 'do', 'does', 'did', 'you', 'your', 'my', 'me', 'in', 'on',
+        'the', 'log', 'is', 'are', 'was', 'were', 'be', 'been', 'how', 'to', 'what', 'can', 'i', 'do', 'does', 'did', 'you', 'your', 'my', 'me', 'in', 'on',
         'a', 'an', 'and', 'or', 'of', 'it', 'its', 'please', 'pls', 'plz', 'help', 'want', 'need', 'give', 'show', 'tell', 'about', 'for', 'with',
         'this', 'that', 'there', 'here', 'some', 'any', 'from', 'where', 'when', 'why', 'who', 'which', 'will', 'would', 'could', 'should', 'have',
         'has', 'had', 'not', 'no', 'yes', 'hi', 'hello', 'hey', 'thanks', 'thank', 'sir', 'madam', 'ji', 'at', 'by', 'as', 'if', 'so', 'we', 'our', 'us',
@@ -36,6 +36,10 @@ class SearchText
         'webmail' => 'email', 'mail' => 'email', 'mailbox' => 'email', 'emails' => 'email',
         'cpannel' => 'cpanel', 'refunds' => 'refund', 'payments' => 'payment', 'upi' => 'payment',
         'renewal' => 'renew', 'renewing' => 'renew', 'expire' => 'renew', 'expired' => 'renew', 'expiry' => 'renew',
+        'slae' => 'sales', 'sale' => 'sales', 'seles' => 'sales', 'salse' => 'sales', 'sells' => 'sales',
+        'nambar' => 'number', 'numbr' => 'number', 'numer' => 'number', 'contect' => 'contact', 'contac' => 'contact', 'conatct' => 'contact',
+        'shift' => 'transfer', 'wapas' => 'refund', 'wapis' => 'refund', 'ट्रांसफर' => 'transfer', 'कंपनी' => 'company', 'saal' => 'years', 'sal' => 'years', 'call' => 'phone', 'calling' => 'phone', 'rank' => 'seo', 'ranking' => 'seo', 'नंबर' => 'number', 'नम्बर' => 'number', 'फोन' => 'phone', 'फ़ोन' => 'phone', 'सस्ता' => 'cheapest',
+        'mobile' => 'phone','helpline' => 'phone', 'whatsap' => 'whatsapp', 'watsapp' => 'whatsapp', 'whatsaap' => 'whatsapp',
         'servers' => 'server', 'websites' => 'website', 'site' => 'website', 'sites' => 'website',
         'डोमेन' => 'domain', 'होस्टिंग' => 'hosting', 'पासवर्ड' => 'password', 'ईमेल' => 'email', 'भुगतान' => 'payment',
     ];
