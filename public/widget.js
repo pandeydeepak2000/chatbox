@@ -372,13 +372,14 @@
     clearTimeout(S.pollTimer);
     call('GET', '/conversations/' + encodeURIComponent(S.conversation.id) + '/sync?' + qs({ visitor_token: S.visitor.token, after_seq: S.lastSeq })).then(function (r) {
       if (r.ok && r.json.data) {
-        var d = r.json.data; var fresh = false; var changed = false;
+        var d = r.json.data; var fresh = false; var changed = false; var seqBefore = S.lastSeq; var newBot = false;
         (d.messages || []).forEach(function (m) {
           if (m.seq > S.lastSeq) S.lastSeq = m.seq;
           if (!S.messages.some(function (x) { return x.id === m.id; })) {
             S.messages = S.messages.filter(function (x) { return !(x.pending && x.client_message_id && x.client_message_id === m.client_message_id); });
             S.messages.push(m); changed = true;
             if (m.sender_type === 'agent' || m.sender_type === 'bot') fresh = true;
+            if (m.sender_type === 'bot') newBot = true;
           }
         });
         if (d.waiting_senior !== undefined) {
@@ -388,6 +389,8 @@
             setSeniorWait(d.waiting_senior, d.senior_wait_remaining);
           }
         }
+        // A reply that arrives later (assistant answer, ticket confirmation) also shows "Checking…" first.
+        if (newBot && !isHolding()) holdReplies(seqBefore);
         var sig = JSON.stringify([!!d.ai_pending, d.handler, d.open_ticket, d.status, !!d.waiting_senior]);
         if (sig !== S.syncSig) { S.syncSig = sig; changed = true; }
         var hadTicket = !!S.openTicket;
@@ -479,6 +482,7 @@
           S.messages = S.messages.filter(function (x) { return x.id !== temp.id && x.id !== m.id; });
           S.messages.push(m);
           if (m.seq > S.lastSeq) S.lastSeq = m.seq;
+          if (r.json.bot_reply && !isHolding()) holdReplies(m.seq || S.lastSeq);
           if (r.json.bot_reply) { S.messages.push(r.json.bot_reply); S.lastSeq = Math.max(S.lastSeq, r.json.bot_reply.seq || 0); }
           render(); poll();
         } else if (r.status === 0 && n < 2) {

@@ -51,6 +51,17 @@ class ChatReplyQualityTest extends TestCase
             'web hosting plans' => 'web hosting plans',
             'hosting plans kya hai' => 'web hosting plans',
             'n8n automation vps' => 'n8n Automation VPS',
+            // Buying questions get the price list / guided choice, not the step-by-step how-to.
+            'i want domain' => 'domain prices',
+            'mujhe domain chiaye' => 'domain prices',
+            'cheapest domain' => 'domain prices',
+            'domain price' => 'domain prices',
+            'how to buy domain' => 'register a new domain',
+            'i want to purchase hosting' => 'web hosting plans',
+            'hermes plan price' => 'Hermes AI Agent VPS plans and prices',
+            'n8n price' => 'n8n Automation VPS plans and prices',
+            'website development cost' => 'build websites',
+            'seo services' => 'SEO services',
         ];
         foreach ($cases as $ask => $expected) {
             $faq = SupportBot::faqMatch($this->salute, $ask);
@@ -112,6 +123,39 @@ class ChatReplyQualityTest extends TestCase
         $this->assertCount(0, $fake->calls);
         $last = Message::where('conversation_id', $convId)->where('sender_type', 'bot')->orderByDesc('seq')->first();
         $this->assertSame('faq', $last->metadata['source'] ?? null);
+    }
+
+    public function test_after_a_ticket_with_nobody_joined_the_assistant_keeps_answering(): void
+    {
+        // As in the screenshot: ticket created, then "mujhe domain chiaye" / "i want domain" got no reply at all.
+        [$token, $convId] = $this->startChat($this->salute, 'discount chahiye talk to agent');
+        $this->runOutEscalationWindow();
+        $this->assertSame(1, \App\Models\Ticket::count());
+
+        $r = $this->say($this->salute, $token, $convId, 'i want domain')->assertCreated();
+        $this->assertStringContainsString('.com', (string) $r->json('bot_reply.content'));
+        $this->assertStringContainsString('domain-search', (string) $r->json('bot_reply.content'));
+        $this->assertSame(1, \App\Models\Ticket::count(), 'the open ticket stays, no second one');
+
+        // Once a team member replies, the assistant stops again.
+        $conv = Conversation::find($convId);
+        $staff = \App\Models\User::create(['tenant_id' => $this->salute->tenant_id, 'name' => 'Support', 'email' => 'staff@s.test', 'password' => bcrypt('staff-pass-1'), 'role' => 'admin']);
+        $this->actingAs($staff, 'sanctum')->postJson("/api/v1/chat/conversations/{$conv->id}/messages", ['content' => 'Hi, I am here to help.'])->assertSuccessful();
+        $this->assertSame('human', $conv->fresh()->handler);
+        $this->say($this->salute, $token, $convId, 'i want domain')->assertCreated()->assertJsonPath('bot_reply', null);
+    }
+
+    public function test_faqs_only_sync_updates_saluteHost_faqs_and_keeps_everything_else(): void
+    {
+        $custom = Faq::create(['property_id' => $this->salute->id, 'category' => 'Own', 'question' => 'Our office address?', 'answer' => 'Patna.', 'is_active' => true]);
+        Faq::where('property_id', $this->salute->id)->where('question', 'like', 'What web hosting plans%')->update(['answer' => 'old text']);
+        Faq::where('property_id', $this->salute->id)->where('question', 'like', 'Which domain extensions%')->delete();
+
+        $this->artisan('salutehost:sync-faqs', ['--faqs-only' => true])->assertSuccessful();
+
+        $this->assertNotNull($custom->fresh(), 'a FAQ the company wrote itself is kept');
+        $this->assertStringContainsString('₹99/month', Faq::where('property_id', $this->salute->id)->where('question', 'like', 'What web hosting plans%')->value('answer'));
+        $this->assertSame(1, Faq::where('property_id', $this->salute->id)->where('question', 'like', 'Which domain extensions%')->count());
     }
 
     public function test_customer_facing_texts_never_say_human(): void

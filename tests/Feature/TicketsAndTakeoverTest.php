@@ -54,10 +54,9 @@ class TicketsAndTakeoverTest extends TestCase
         $messages = collect($this->sync($token, $convId)->json('data.messages'));
         $this->assertTrue($messages->contains(fn ($m) => str_contains($m['content'], 'AMB-000001')), 'Customer sees the reference only after it exists.');
 
-        // Further messages: no bot reply while humans handle it; still exactly one ticket.
-        $before = Message::where('conversation_id', $convId)->where('sender_type', 'bot')->count();
-        $this->say($this->siteA, $token, $convId, 'hello? anyone? talk to agent')->assertCreated()->assertJsonPath('bot_reply', null);
-        $this->assertSame($before, Message::where('conversation_id', $convId)->where('sender_type', 'bot')->count());
+        // Nobody joined: a further request is not met with silence; the customer is told the ticket already has it.
+        $this->say($this->siteA, $token, $convId, 'hello? anyone? talk to agent')->assertCreated()
+            ->assertJsonPath('bot_reply.content', 'Your request is already with our team as ticket AMB-000001. They will reply in this chat.');
         $this->assertSame(1, Ticket::count());
         $this->assertSame('pending_team', $ticket->fresh()->status);
         $this->assertTrue(StaffNotification::where('type', 'ticket.created')->where('user_id', $this->ownerA->id)->exists());

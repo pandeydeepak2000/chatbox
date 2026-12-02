@@ -15,7 +15,8 @@ class SyncSaluteHostFaqs extends Command
      *
      * @var string
      */
-    protected $signature = 'salutehost:sync-faqs';
+    protected $signature = 'salutehost:sync-faqs
+        {--faqs-only : Only add/update these FAQs (matched by question); keep every other FAQ, chat and staff name as it is}';
 
     /**
      * The console command description.
@@ -38,6 +39,11 @@ class SyncSaluteHostFaqs extends Command
             })
             ->get();
 
+        if ($properties->isEmpty() && $this->option('faqs-only')) {
+            $this->error('No SaluteHost website found; nothing was changed.');
+
+            return Command::FAILURE;
+        }
         if ($properties->isEmpty()) {
             $this->warn('No existing SaluteHost property found. Checking tenant...');
             $tenant = Tenant::firstOrCreate(
@@ -71,6 +77,28 @@ class SyncSaluteHostFaqs extends Command
         }
 
         $faqs = $this->getSaluteHostFaqs();
+
+        if ($this->option('faqs-only')) {
+            foreach ($properties as $property) {
+                [$added, $updated] = [0, 0];
+                foreach ($faqs as $item) {
+                    $faq = Faq::where('property_id', $property->id)->where('question', $item['question'])->first();
+                    $values = ['category' => $item['category'], 'answer' => $item['answer'], 'order' => $item['order'] ?? 0, 'is_active' => true];
+                    if ($faq) {
+                        $faq->update($values);
+                        $updated++;
+                    } else {
+                        Faq::create(['property_id' => $property->id, 'question' => $item['question']] + $values);
+                        $added++;
+                    }
+                }
+                \Illuminate\Support\Facades\Cache::forget("prop_faqs_all_{$property->id}");
+                \Illuminate\Support\Facades\Cache::forget("ai_scope_vocab_{$property->tenant_id}_{$property->id}");
+                $this->info("{$property->site_name}: {$added} FAQs added, {$updated} updated, other FAQs untouched.");
+            }
+
+            return Command::SUCCESS;
+        }
 
         foreach ($properties as $property) {
             // 1. Ensure 10-minute session timeout in tenant settings
@@ -143,7 +171,7 @@ class SyncSaluteHostFaqs extends Command
             [
                 'category' => 'Domains & DNS',
                 'question' => 'How do I buy or register a new domain name on SaluteHost?',
-                'answer'   => "Registering a new domain on SaluteHost is instant and fully automated:\n\n1. **Search Domain:** Visit salutehost.com/domains or click **Domains** in the top navigation bar.\n2. **Check Availability:** Enter your desired domain name (e.g. `yourbrand.com` or `yourbrand.in`) and click **Search Domain**.\n3. **Add to Cart:** If available, click **Add to Cart** and choose your registration period (1 to 10 Years).\n4. **Checkout:** Click **Proceed to Checkout**. Select your payment method (Instant UPI Dynamic QR, Wallet Balance, Net Banking, or Debit/Credit Card).\n5. **Instant Activation:** Once payment is confirmed, the registry locks the domain to your name and it appears immediately under **Client Portal > My Domains** ready to manage.\n\n💡 **Includes:** Free Lifetime WHOIS Privacy Protection and Anycast DNS routing!",
+                'answer'   => "Registering a new domain on SaluteHost is instant and fully automated:\n\n1. **Search Domain:** Visit `salutehost.com/domain-search` or click **Domains** in the top navigation bar.\n2. **Check Availability:** Enter your desired domain name (e.g. `yourbrand.com` or `yourbrand.in`) and click **Search Domain**.\n3. **Add to Cart:** If available, click **Add to Cart** and choose your registration period (1 to 10 Years).\n4. **Checkout:** Click **Proceed to Checkout**. Select your payment method (Instant UPI Dynamic QR, Wallet Balance, Net Banking, or Debit/Credit Card).\n5. **Instant Activation:** Once payment is confirmed, the registry locks the domain to your name and it appears immediately under **Client Portal > My Domains** ready to manage.\n\n💡 **Includes:** Free Lifetime WHOIS Privacy Protection and Anycast DNS routing!",
                 'order'    => 1,
             ],
             [
@@ -175,7 +203,7 @@ class SyncSaluteHostFaqs extends Command
             [
                 'category' => 'Web & Cloud Hosting',
                 'question' => 'What web hosting plans does SaluteHost offer and what features are included?',
-                'answer'   => "SaluteHost provides ultra-fast Cloud NVMe SSD Web Hosting powered by LiteSpeed and CloudLinux:\n\n• **Cloud Starter:** Host 1 Website, 10GB Pure NVMe SSD, Unmetered Bandwidth, Free Lifetime SSL, 5 Business Emails, cPanel control panel.\n• **Cloud Standard:** Host 3 Websites, 30GB Pure NVMe SSD, Free SSL, Unlimited Business Emails, Daily Automated Backups, 2GB RAM.\n• **Business Turbo:** Host Unlimited Websites, 100GB NVMe SSD, 4GB RAM & 2 Dedicated vCPUs, LiteSpeed Cache accelerator, Priority Support.\n\n⭐ **Standard on all plans:** 99.9% Uptime Guarantee, 1-Click Softaculous App Installer, Free Daily JetBackup, and 24/7 Technical Support.",
+                'answer'   => "SaluteHost offers fast NVMe SSD hosting with LiteSpeed, cPanel and free SSL. Plans (monthly / yearly):\n\n**Shared Hosting**\n• **Starter:** ₹39/month (₹468/year): 1 website, 5 GB NVMe SSD, 1 GB RAM, 1 email account.\n• **Basic (most popular):** ₹99/month (₹1,188/year): 3 websites, 25 GB NVMe SSD, 2 GB RAM, unlimited email accounts and bandwidth.\n• **Pro Business:** ₹199/month (₹2,388/year): 25 websites, 50 GB NVMe SSD, 2 GB RAM, unlimited email accounts.\n\n**Cloud Hosting** (4 GB dedicated RAM)\n• **Cloud Starter:** ₹149/month (₹1,788/year): 1 website, 30 GB NVMe SSD.\n• **Cloud Growth (most popular):** ₹249/month (₹2,988/year): 3 websites, 40 GB NVMe SSD.\n• **Cloud Enterprise:** ₹349/month (₹4,188/year): 50 websites, 50 GB NVMe SSD.\n\n✅ Yearly plans include a **free domain** and SSL. Basic and above add CloudLinux, Imunify360 security and PHP version selection. 99.9% uptime on all plans.\n\n🛒 Order at `salutehost.com/hosting-plans`. How many websites do you want to host? I can suggest the right plan.",
                 'order'    => 6,
             ],
             [
@@ -277,6 +305,31 @@ class SyncSaluteHostFaqs extends Command
                 'question' => 'Can I upgrade my n8n VPS resources like vCPU and RAM when workflow volume grows?',
                 'answer'   => "Yes! You can scale your n8n VPS resources seamlessly as your automations grow:\n\n1. Log in to **SaluteHost Client Portal > AI Agent & n8n VPS**.\n2. Locate your instance and click **Upgrade / Downgrade Plan**.\n3. Select your desired tier (e.g. scale from 2-Core / 4GB RAM to 4-Core / 8GB RAM Turbo).\n4. Pay the prorated difference. The server resources will be scaled dynamically, and all your existing workflows, credentials, databases, and webhook links remain 100% intact with zero data loss.",
                 'order'    => 22,
+            ],
+
+            [
+                'category' => 'Domains & DNS',
+                'question' => 'Which domain extensions do you offer and what are the domain prices (.com, .in, .org, cheapest domain)?',
+                'answer'   => "Happy to help you get a domain! Which extension would you like? Popular choices (first year → yearly renewal):\n\n• **.com:** ₹930 → ₹1,211\n• **.in:** ₹499 → ₹1,099\n• **.co.in:** ₹599 → ₹549\n• **.org:** ₹981 → ₹1,329\n• **.net:** ₹1,211 → ₹1,350\n\n💰 **Lowest first-year prices:** .shop ₹140, .cfd ₹175, .top ₹215, .xyz ₹265, .store ₹299, .site ₹299, .online ₹356 (renewal is higher for these).\n\n🛒 **How to buy:** search your name at `salutehost.com/domain-search`, click **Add to Cart**, choose 1 to 10 years and pay by UPI, card, net banking or wallet. The domain is active in seconds with free WHOIS privacy.\n\nTell me the extension you prefer or the name you have in mind, and I'll help you choose.",
+                'order'    => 6,
+            ],
+            [
+                'category' => 'Hermes AI VPS',
+                'question' => 'What are the Hermes AI Agent VPS plans and prices?',
+                'answer'   => "Hermes AI Agent VPS comes as a **Web Workspace (GUI)** or a lightweight **CLI (PuTTY/SSH)** edition, at the same prices:\n\n• **Starter 2-Core:** ₹699/month (₹6,990/year): 2 dedicated vCPU, 4 GB RAM, 50 GB NVMe, 2 TB traffic.\n• **Pro 4-Core (most popular):** ₹1,399/month (₹13,990/year): 4 dedicated vCPU, 8 GB RAM, 100 GB NVMe, 5 TB traffic.\n• **Enterprise 8-Core:** ₹2,699/month (₹26,990/year): 8 dedicated vCPU, 16 GB RAM, 200 GB NVMe, 10 TB traffic.\n\nEvery plan includes Hermes Agent pre-installed, a free subdomain with SSL, full root SSH access and support for Claude, GPT-4o, Gemini and DeepSeek. Yearly billing saves 17%.\n\n🛒 Deploy at `salutehost.com/hermes-workspace` (GUI) or `salutehost.com/hermes-cli` (CLI).",
+                'order'    => 19,
+            ],
+            [
+                'category' => 'n8n Automation VPS',
+                'question' => 'What are the n8n Automation VPS plans and prices?',
+                'answer'   => "Dedicated self-hosted n8n with **unlimited workflow executions** and zero per-task charges:\n\n• **n8n Starter 2-Core:** ₹699/month: 2 dedicated vCPU, 4 GB RAM, 50 GB NVMe, 2 TB traffic.\n• **n8n Pro 4-Core (recommended for website bots):** ₹1,399/month: 4 dedicated vCPU, 8 GB RAM, 100 GB NVMe, 5 TB traffic, Redis queue mode.\n• **n8n Enterprise 8-Core:** ₹2,699/month: 8 dedicated vCPU, 16 GB RAM, 200 GB NVMe, 10 TB traffic.\n\nAnnual billing gives **2 months free**. All plans include an instant webhook URL, free subdomain with SSL, Telegram and WhatsApp bot pipelines and root SSH access.\n\n🛒 Order at `salutehost.com/n8n-automation`.",
+                'order'    => 23,
+            ],
+            [
+                'category' => 'Website Development & SEO',
+                'question' => 'Do you build websites and offer SEO services, and what do they cost?',
+                'answer'   => "Yes! Our team builds websites and runs SEO campaigns:\n\n**Website development (one-time)**\n• **Starter Site:** ₹4,999: up to 5 pages, mobile responsive, contact form and WhatsApp chat, SSL and hosting setup.\n• **Business Pro (most popular):** ₹9,999: up to 10 pages, blog/CMS panel, on-page SEO, 1 year free domain and hosting.\n• **E-Commerce Store:** ₹19,999: unlimited products, Razorpay and UPI payments, order and inventory management.\n\n**SEO (monthly)**\n• **Essential SEO:** ₹2,999/month: up to 5 keywords, on-page meta tags, Search Console setup, monthly report.\n• **Growth SEO:** ₹5,999/month: up to 15 keywords, technical audit and fixes, backlink strategy.\n• **Enterprise SEO:** ₹11,999/month: 30+ keywords, content strategy, dedicated SEO manager, weekly dashboard.\n\n🛒 Details at `salutehost.com/web-development` and `salutehost.com/seo-services`. Tell me what kind of website you need and I'll point you to the right package.",
+                'order'    => 24,
             ],
 
             // SECTION 5: BILLING, INVOICES, WALLET & RENEWALS (Order 23 - 28)

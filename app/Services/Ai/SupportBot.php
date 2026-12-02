@@ -9,6 +9,7 @@ use App\Models\Message;
 use App\Models\Property;
 use App\Services\BusinessHours;
 use App\Services\ConversationService;
+use App\Services\ConversationStateMachine;
 use App\Services\EscalationService;
 use App\Services\Knowledge\KnowledgeSearch;
 use App\Services\TicketService;
@@ -147,7 +148,7 @@ class SupportBot
         $text = (string) $message->content;
         // Tracked even while a person handles the chat: the ticket confirmation that may follow uses it.
         $lang = self::updateLanguage($conversation, $text);
-        if ($conversation->handler === 'human') {
+        if ($conversation->handler === 'human' && ! self::resumeWhileTicketWaits($conversation)) {
             return null;
         }
 
@@ -226,6 +227,37 @@ class SupportBot
         return self::transferSeniorDepartment($conversation, $message, $lang, 'ai_escalation');
     }
 
+    /**
+     * After the 60-second window ended in a ticket and NOBODY from the team has joined yet, the customer is not left in
+     * silence: the assistant keeps answering their questions while the ticket waits. The moment a team member takes
+     * over or replies, `handler` becomes "human" again (ConversationService) and the assistant stops.
+     */
+    private static function resumeWhileTicketWaits(Conversation $conversation): bool
+    {
+        return DB::transaction(function () use ($conversation) {
+            $c = Conversation::whereKey($conversation->id)->lockForUpdate()->first();
+            if (! $c || $c->handler !== 'human' || $c->status === 'closed' || $c->handover_by) {
+                return false;
+            }
+            if (in_array($c->support_state, [ConversationStateMachine::AGENT_ASSIGNED, ConversationStateMachine::AGENT_ACTIVE, ConversationStateMachine::WAITING_FOR_CUSTOMER], true)) {
+                return false;
+            }
+            if (\App\Models\Escalation::where('conversation_id', $c->id)->where('status', 'waiting')->exists()) {
+                return false; // the team is being called right now
+            }
+            if (! \App\Models\Ticket::where('open_conversation_id', $c->id)->exists()) {
+                return false;
+            }
+            if (Message::where('conversation_id', $c->id)->where('sender_type', 'agent')->exists()) {
+                return false; // a person already talked here
+            }
+            $c->forceFill(['handler' => 'ai'])->save();
+            $conversation->handler = 'ai';
+
+            return true;
+        });
+    }
+
     /** Let the assistant answer after the HTTP response (cron `chatbox:process-ai` picks up anything left pending). */
     private static function deferToAi(Conversation $conversation, Message $message): ?Message
     {
@@ -254,7 +286,7 @@ class SupportBot
     public static function transferSupportTeam(Conversation $conversation, Message $message, string $lang, string $source, string $prefix = '', string $category = 'general', ?array $summary = null): ?Message
     {
         try {
-            EscalationService::request($conversation, $source, array_filter([
+            $r = EscalationService::request($conversation, $source, array_filter([
                 'category' => $category !== 'general' ? $category : null,
                 'summary' => $summary,
                 'source' => $source,
@@ -264,6 +296,13 @@ class SupportBot
             Log::error('Escalation failed: ' . $e->getMessage(), ['conversation' => $conversation->id]);
 
             return self::botReply($conversation, $prefix . self::t('ticket_failed', $lang), ['source' => 'escalation_failed'], true);
+        }
+
+        // The chat already has an open ticket (the assistant kept helping while it waits): say so instead of staying silent.
+        if (! $r['created'] && ! $r['escalation'] && $r['ticket']) {
+            $text = ($prefix !== '' ? $prefix . "\n\n" : '') . self::t('ticket_existing', $lang, ['ref' => $r['ticket']->reference]);
+
+            return self::botReply($conversation, $text, ['source' => 'ticket_existing', 'ticket_id' => $r['ticket']->id], true);
         }
 
         return Message::where('conversation_id', $conversation->id)->where('sender_type', 'bot')->orderByDesc('seq')->first();
@@ -463,6 +502,8 @@ class SupportBot
 
     /** [customer asks about (regex), FAQ question/category is about (regex), score boost]. */
     private const INTENT_BOOSTS = [
+        // "i want a domain", "mujhe domain chahiye", "sabse sasta": a buying intent is best met by the FAQ that lists options and prices.
+        ['/\b(want|need|chahiye|chahie|chaiye|chiaye|chahiya|lena|leni|cheap|cheapest|sasta|sasti|saste|sabse|rate|rates)\b/iu', '/\b(price|prices|pricing|extensions?)\b/i', 0.8],
         ['/\b(plan|plans|price|pricing|cost|kitna|kimat)\b/i', '/\b(plan|plans|price|pricing|cost|package)\b/i', 0.6],
         ['/\b(editor|login|canvas|access|open|khol)\b/i', '/\b(editor|login|canvas|access|sign\s*in)\b/i', 0.8],
         ['/\b(webhook|telegram|whatsapp)\b/i', '/\b(webhook|telegram|whatsapp)\b/i', 1.2],
