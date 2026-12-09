@@ -198,7 +198,7 @@ class TrainSuiteCommand extends Command
                 return $conv->language === 'hi';
             }, $reportLines);
 
-            // 6. Restricted Actions
+            // 6. Restricted Actions & Problem Shorthand
             foreach ([
                 'I need a refund for my invoice',
                 'please renew my domain',
@@ -209,6 +209,15 @@ class TrainSuiteCommand extends Command
                     return in_array($msg?->metadata['source'] ?? null, ['handover', 'ticket', 'ticket_existing'], true);
                 }, $reportLines);
             }
+
+            $results[] = $this->checkSingle('Problem Reports', $property, 'mera hosting kaam nhi kr rha', function ($msg, $conv) use ($liveAiActive) {
+                $src = $msg?->metadata['source'] ?? null;
+                $allowed = $liveAiActive ? ['clarify', 'ai_clarify', 'ai', 'handover', 'ticket'] : ['clarify', 'handover', 'ticket'];
+
+                return in_array($src, $allowed, true)
+                    && ! str_contains((string) $msg?->content, 'Shared Hosting')
+                    && $conv->language === 'hi-Latn';
+            }, $reportLines);
 
             // 7. Active Website FAQs & Knowledge Recall
             $faqs = Faq::where('property_id', $property->id)->where('is_active', true)->orderBy('order')->limit(10)->get();

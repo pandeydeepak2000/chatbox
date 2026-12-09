@@ -17,7 +17,7 @@ class SearchText
         // Roman Hinglish
         'kya', 'hai', 'hain', 'ho', 'kaise', 'kaisa', 'karein', 'karo', 'karna', 'karni', 'kar', 'mera', 'meri', 'mere', 'aur', 'ko', 'se', 'ke', 'ki',
         'ka', 'mein', 'me', 'par', 'pe', 'bataao', 'batao', 'bataye', 'bataiye', 'chahiye', 'gaye', 'gaya', 'mujhe', 'humko', 'aap', 'apna', 'apne',
-        'kyun', 'kab', 'kaha', 'kahan', 'nahi', 'nahin', 'haan', 'bhai', 'please', 'krna', 'krdo', 'kardo', 'raha', 'rahi', 'rahe', 'tha', 'thi',
+        'kyun', 'kab', 'kaha', 'kahan', 'nahi', 'nahin', 'nhi', 'haan', 'bhai', 'please', 'kr', 'krna', 'krdo', 'kardo', 'rha', 'rhi', 'rhe', 'raha', 'rahi', 'rahe', 'tha', 'thi',
         'sakte', 'sakta', 'sakti', 'skte', 'skta', 'hota', 'hoti', 'hote', 'hum', 'koi', 'kuch', 'bata', 'batana', 'samjhao', 'liye', 'lie', 'wala', 'wali', 'wale',
         // Hindi (Devanagari)
         'है', 'हैं', 'का', 'की', 'के', 'को', 'में', 'से', 'और', 'क्या', 'कैसे', 'मेरा', 'मेरी', 'मुझे', 'आप', 'पर', 'यह', 'वह', 'था', 'थी', 'करना', 'करें', 'कृपया',
@@ -81,10 +81,10 @@ class SearchText
         }
         $words = preg_split('/[^a-z]+/', mb_strtolower($text), -1, PREG_SPLIT_NO_EMPTY) ?: [];
         $hinglish = ['hai', 'hain', 'kya', 'kaise', 'mera', 'meri', 'mujhe', 'nahi', 'karna', 'karo', 'chahiye', 'kyun', 'aap', 'bhai', 'batao', 'kab', 'raha', 'rahi', 'gaya', 'mein', 'ho', 'ji', 'krna', 'kardo',
-            'kaun', 'kal', 'aaj', 'kahan', 'kaha', 'kitna', 'kitne', 'kuch', 'bata', 'batana', 'sakta', 'sakte', 'karein', 'kijiye', 'nahin', 'accha', 'achha', 'theek', 'wala', 'wali', 'kaisa', 'kaisi', 'lekin', 'magar', 'abhi', 'bahut', 'bohot', 'jeetega', 'kyu', 'kyon', 'hoga', 'hogi', 'tha', 'thi',
+            'kaun', 'kal', 'aaj', 'kahan', 'kaha', 'kitna', 'kitne', 'kuch', 'bata', 'batana', 'sakta', 'sakte', 'karein', 'kijiye', 'nahin', 'nhi', 'rha', 'rhi', 'rhe', 'accha', 'achha', 'theek', 'wala', 'wali', 'kaisa', 'kaisi', 'lekin', 'magar', 'abhi', 'bahut', 'bohot', 'jeetega', 'kyu', 'kyon', 'hoga', 'hogi', 'tha', 'thi',
             'namaste', 'namaskar', 'haan', 'bhi', 'kar', 'kr', 'kro', 'bolo', 'samajh', 'samjha', 'chahie', 'chaiye', 'chiaye', 'madad', 'lena', 'leni', 'milega', 'milta', 'kitni', 'konsa', 'kaunsa', 'dijiye', 'bataiye', 'bataye', 'humko', 'hamara', 'aapka', 'aapki', 'apna', 'apne', 'thik', 'sasta', 'sasti', 'saste', 'paisa', 'paise', 'wapas', 'wapis', 'yaar', 'dost', 'bhaiya', 'baat', 'karni',
             'tu', 'tum', 'chutiya', 'bakwas', 'bakwaas', 'pagal', 'ghatiya', 'bc', 'mc', 'bsdk', 'harami', 'kamina', 'bewakoof', 'bekar', 'bekaar'];
-        $strong = ['chahiye', 'chahie', 'chaiye', 'chiaye', 'kya', 'kaise', 'mujhe', 'humko', 'nahi', 'nahin', 'batao', 'bataiye', 'bataye', 'samjhao', 'dijiye', 'milega', 'kitna', 'kitne', 'kitni', 'konsa', 'kaunsa', 'sasta', 'sasti', 'saste', 'wapas', 'wapis', 'namaste', 'namaskar', 'shukriya', 'dhanyavaad',
+        $strong = ['chahiye', 'chahie', 'chaiye', 'chiaye', 'kya', 'kaise', 'mujhe', 'humko', 'nahi', 'nahin', 'nhi', 'rha', 'rhi', 'batao', 'bataiye', 'bataye', 'samjhao', 'dijiye', 'milega', 'kitna', 'kitne', 'kitni', 'konsa', 'kaunsa', 'sasta', 'sasti', 'saste', 'wapas', 'wapis', 'namaste', 'namaskar', 'shukriya', 'dhanyavaad',
             'chutiya', 'bakwas', 'bakwaas', 'pagal', 'ghatiya', 'bsdk', 'harami', 'kamina', 'bewakoof'];
         $hits = count(array_intersect($words, $hinglish));
 

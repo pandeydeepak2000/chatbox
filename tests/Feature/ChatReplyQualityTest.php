@@ -270,10 +270,19 @@ class ChatReplyQualityTest extends TestCase
         $this->assertSame('handover', $s, 'a cancellation request is for the team');
 
         // Problem reports are never answered with a sales or how-to-create FAQ.
-        foreach (['site bahut slow hai', 'email nahi aa raha', 'mail send nahi ho raha'] as $i => $ask) {
-            [$s] = $source($ask, 10 + $i);
+        foreach (['site bahut slow hai', 'email nahi aa raha', 'mail send nahi ho raha', 'mera hosting kaam nhi kr rha', 'website khul nhi rhi'] as $i => $ask) {
+            [$s, $text] = $source($ask, 10 + $i);
             $this->assertSame('clarify', $s, $ask);
+            $this->assertStringNotContainsString('Shared Hosting', $text, $ask);
         }
+
+        // Generic crawled title word "India" must never override an off-topic political question.
+        \App\Services\Knowledge\KnowledgeService::approve(
+            \App\Services\Knowledge\KnowledgeService::createManual($this->ownerA, $this->salute->id, 'Best Web Hosting in India', 'Fast NVMe hosting in India.'),
+            $this->ownerA
+        );
+        \Illuminate\Support\Facades\Cache::forget("ai_scope_vocab_{$this->salute->tenant_id}_{$this->salute->id}");
+        $this->assertTrue(\App\Services\Ai\ServiceScope::isOffTopic('who is the prime minister of India?', $this->salute));
 
         foreach (['thanks bhai', 'ok thank you sir', 'धन्यवाद जी'] as $i => $ask) {
             [$s] = $source($ask, 20 + $i);

@@ -21,10 +21,16 @@ use Illuminate\Support\Facades\Cache;
 final class ServiceScope
 {
     /** Words that mark a support/service conversation for ANY hosting-type company (EN + Roman Hindi). */
-    private const SERVICE_SIGNALS = '/\b(domain|domains|hosting|host|server|servers|vps|dns|nameserver|name\s*server|ssl|https|cpanel|whm|plesk|email|e-?mail|mail|webmail|mailbox|website|site|wordpress|wp|plugin|theme|plan|plans|pricing|price|prices|cost|billing|bill|invoice|payment|paid|refund|renew|renewal|order|account|login|log\s*in|password|username|ticket|support|backup|restore|database|mysql|php|ftp|sftp|ssh|ip\s*address|uptime|downtime|bandwidth|storage|disk|inode|migrate|migration|transfer|cloud|n8n|vpn|firewall|malware|virus|hacked|cdn|cache|redirect|subdomain|whois|registrar|license|upgrade|downgrade|cancel|suspend|suspended|activation|activate|error|500|502|503|404|403|slow|down|crash|nahi\s+chal|nahi\s+khul|khul\s+nahi|kaam\s+nahi|dikkat|samasya|problem|issue|bug)\b/iu';
+    private const SERVICE_SIGNALS = '/\b(domain|domains|hosting|host|server|servers|vps|dns|nameserver|name\s*server|ssl|https|cpanel|whm|plesk|email|e-?mail|mail|webmail|mailbox|website|site|wordpress|wp|plugin|theme|plan|plans|pricing|price|prices|cost|billing|bill|invoice|payment|paid|refund|renew|renewal|order|account|login|log\s*in|password|username|ticket|support|backup|restore|database|mysql|php|ftp|sftp|ssh|ip\s*address|uptime|downtime|bandwidth|storage|disk|inode|migrate|migration|transfer|cloud|n8n|vpn|firewall|malware|virus|hacked|cdn|cache|redirect|subdomain|whois|registrar|license|upgrade|downgrade|cancel|suspend|suspended|activation|activate|error|500|502|503|404|403|slow|down|crash|(nahi|nahin|nhi)\s+(chal|khul|load|open|work)\w*|(kaam|kam)\s+(nahi|nahin|nhi)|(chal|khul|open|load|work)\s+(nahi|nahin|nhi)|dikkat|samasya|problem|issue|bug)\b/iu';
 
     /** Concrete hosting/product/technical signals excluding generic "price/cost" words that also appear in off-topic queries like "bitcoin price". */
-    private const CONCRETE_SERVICE_SIGNALS = '/\b(domain|domains|hosting|host|server|servers|vps|dns|nameserver|name\s*server|ssl|https|cpanel|whm|plesk|email|e-?mail|mail|webmail|mailbox|website|site|wordpress|wp|plugin|theme|plan|plans|billing|bill|invoice|payment|paid|refund|renew|renewal|order|account|login|log\s*in|password|username|ticket|backup|restore|database|mysql|php|ftp|sftp|ssh|ip\s*address|uptime|downtime|bandwidth|storage|disk|inode|migrate|migration|transfer|cloud|n8n|vpn|firewall|malware|virus|hacked|cdn|cache|redirect|subdomain|whois|registrar|license|upgrade|downgrade|cancel|suspend|suspended|activation|activate|error|500|502|503|404|403|slow|down|crash|nahi\s+chal|nahi\s+khul|khul\s+nahi|kaam\s+nahi|dikkat|samasya|problem|issue|bug)\b/iu';
+    private const CONCRETE_SERVICE_SIGNALS = '/\b(domain|domains|hosting|host|server|servers|vps|dns|nameserver|name\s*server|ssl|https|cpanel|whm|plesk|email|e-?mail|mail|webmail|mailbox|website|site|wordpress|wp|plugin|theme|plan|plans|billing|bill|invoice|payment|paid|refund|renew|renewal|order|account|login|log\s*in|password|username|ticket|backup|restore|database|mysql|php|ftp|sftp|ssh|ip\s*address|uptime|downtime|bandwidth|storage|disk|inode|migrate|migration|transfer|cloud|n8n|vpn|firewall|malware|virus|hacked|cdn|cache|redirect|subdomain|whois|registrar|license|upgrade|downgrade|cancel|suspend|suspended|activation|activate|error|500|502|503|404|403|slow|down|crash|(nahi|nahin|nhi)\s+(chal|khul|load|open|work)\w*|(kaam|kam)\s+(nahi|nahin|nhi)|(chal|khul|open|load|work)\s+(nahi|nahin|nhi)|dikkat|samasya|problem|issue|bug)\b/iu';
+
+    private const GENERIC_VOCAB_EXCLUSIONS = [
+        'india', 'indian', 'world', 'global', 'best', 'cheap', 'fast', 'free', 'online', 'home',
+        'about', 'contact', 'privacy', 'policy', 'terms', 'page', 'service', 'services', 'company',
+        'today', 'tomorrow', 'time', 'price', 'prices', 'rate', 'rates', 'news', 'live', 'start', 'guide', 'help',
+    ];
 
     /** Unmistakably unrelated subjects. Matched only when no service signal is present. */
     private const OFF_TOPIC = [
@@ -93,8 +99,9 @@ final class ServiceScope
         if (! $vocab) {
             return false;
         }
+        $excluded = array_flip(self::GENERIC_VOCAB_EXCLUSIONS);
         foreach (SearchText::terms($text) as $t) {
-            if (mb_strlen($t) >= 4 && isset($vocab[$t])) {
+            if (mb_strlen($t) >= 4 && ! isset($excluded[$t]) && isset($vocab[$t])) {
                 return true;
             }
         }

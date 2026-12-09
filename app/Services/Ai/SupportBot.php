@@ -320,7 +320,7 @@ class SupportBot
         if (count(SearchText::terms($text)) <= 3 && $conversation->clarifications_asked < 1 && ! self::isGreetingOnly($text)) {
             $conversation->increment('clarifications_asked');
 
-            $isProblem = (bool) preg_match('/\b(error|failed?|not\s+work|issue|problem|dikk?at|kharab|down|bug|403|500|slow|cannot|cant|nahi\s+chal|kam\s+nahi)\b/i', $text);
+            $isProblem = (bool) preg_match('/\b(error|failed?|not\s+(working|opening|loading)|issue|problem|dikk?at|kharab|down|bug|403|500|slow|cannot|cant|ka?am\s+(nahi|nahin|nhi)\s+(kar|kr)\w*|(nahi|nahin|nhi)\s+(chal|khul|aa|ho|mil|kar|kr|load|open|work)\w*|(chal|khul|open|load|work|aa|send|login)\s+(nahi|nahin|nhi)\w*|band\s+(hai|ho\s+gaya)|ruk\s+gaya|atak\s+gaya)\b/i', $text);
             $clarifyKey = $isProblem ? 'clarify' : 'clarify_sales';
 
             return self::botReply($conversation, self::t($clarifyKey, $lang), ['source' => 'clarify']);
@@ -750,9 +750,9 @@ class SupportBot
         // "free trial", "setup fee", "dedicated server": no approved answer, so no look-alike FAQ either (team answers).
         ['/\b(trial|demo)\b/i', '/^(?!.*\btrial\b)/s', -2.5],
         ['/\b(fees?|charges?)\b/i', '/\bowner\s+setup\b/i', -2.5],
-        ['/^(?!.*\b(error|down|nahi|not|issue|problem|403|500|khul|slow|blank|crash|hack\w*)\b)/i', '/\b(error|forbidden)\b/i', -2.0],
-        // A problem report ("site slow hai", "email nahi aa raha") needs an FAQ that is about fixing something; others step back.
-        ['/\b(slow|down|error|not\s+working|nahi\s+(chal|khul|aa|ho|mil)\w*|band\s+hai|kharab|issue|problem|dikk?at|hack\w*|malware|virus)\b/i', '/^(?!.*\b(error|fix|why|troubleshoot|slow|down|not\s+working|issue|problem)\b)/s', -2.5],
+        ['/^(?!.*\b(error|down|nahi|nahin|nhi|not|issue|problem|403|500|khul|slow|blank|crash|hack\w*)\b)/i', '/\b(error|forbidden)\b/i', -2.0],
+        // A problem report ("site slow hai", "email nahi aa raha", "hosting kaam nhi kr rha") needs a troubleshooting FAQ; sales FAQs step back.
+        ['/\b(slow|down|error|not\s+(working|opening|loading)|ka?am\s+(nahi|nahin|nhi)\s+(kar|kr)\w*|(nahi|nahin|nhi)\s+(chal|khul|aa|ho|mil|kar|kr|load|open|work)\w*|(chal|khul|open|load|work|aa|send|login)\s+(nahi|nahin|nhi)\w*|band\s+(hai|ho\s+gaya)|ruk\s+gaya|atak\s+gaya|kharab|issue|problem|dikk?at|hack\w*|malware|virus)\b/i', '/^(?!.*\b(error|fix|why|troubleshoot|slow|down|not\s+working|issue|problem)\b)/s', -2.5],
         ['/\bslow\b/i', '/^(?!.*\b(slow|speed|performance)\b)/s', -1.5],                                    // slowness is not an error page
         // "i want a domain", "mujhe domain chahiye", "sabse sasta": a buying intent is best met by the FAQ that lists options and prices.
         ['/\b(want|need|chahiye|chahie|chaiye|chiaye|chahiya|lena|leni|cheap|cheapest|sasta|sasti|saste|sabse|rate|rates|kitna|kitne|kitni|kimat|keemat)\b|चाहिए|सस्ता|सस्ते|सबसे|कीमत|दाम|कितने|कितना/iu', '/\b(price|prices|pricing|extensions?)\b/i', 0.8],
