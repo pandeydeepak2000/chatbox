@@ -295,6 +295,9 @@ class TicketService
             ->latest('resolved_at')
             ->first();
         if ($recent) {
+            if ($conversation->ai_resumed_at && $recent->resolved_at && $conversation->ai_resumed_at->gt($recent->resolved_at)) {
+                return null;
+            }
             try {
                 self::changeStatus($recent, 'pending_team', null, 'customer replied');
                 $recent->forceFill(['last_customer_reply_at' => now()])->save();

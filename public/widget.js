@@ -29,7 +29,7 @@
   };
 
   var S = {
-    open: false, tab: 'chat', screen: 'loading', property: null, visitor: null, customer: null,
+    open: false, expanded: store.get('expanded') === '1', tab: 'chat', screen: 'loading', property: null, visitor: null, customer: null,
     conversation: null, messages: [], lastSeq: 0, departments: [], faqs: [], identityMode: 'pin_optional',
     sessionTimeoutMinutes: 10, chosenDeptId: null, chosenDeptName: null,
     tickets: [], conversations: [], aiPending: false, handler: 'ai', openTicket: null, status: null,
@@ -136,11 +136,15 @@
       '.jix-bubble-btn:focus-visible{outline:3px solid #D5F26B;outline-offset:3px}',
       '.ehc-dot{width:9px;height:9px;border-radius:50%;background:#7BE07B;box-shadow:0 0 0 3px rgba(123,224,123,.25);flex-shrink:0}',
       '.badge{position:absolute;top:-2px;right:-2px;background:#dc2626;color:#fff;border-radius:999px;font-size:11px;font-weight:700;padding:2px 6px}',
-      '.panel{position:fixed;bottom:84px;' + side + ':22px;width:385px;max-width:calc(100vw - 24px);height:610px;max-height:calc(100vh - 100px);background:#fff;border-radius:20px;box-shadow:0 24px 70px rgba(15,26,22,.28);z-index:2147483000;display:flex;flex-direction:column;overflow:hidden;color:#0F1A16;font-size:14.5px;line-height:1.45}',
+      '.panel{position:fixed;bottom:84px;' + side + ':22px;width:385px;max-width:calc(100vw - 24px);height:610px;max-height:calc(100vh - 100px);background:#fff;border-radius:20px;box-shadow:0 24px 70px rgba(15,26,22,.28);z-index:2147483000;display:flex;flex-direction:column;overflow:hidden;color:#0F1A16;font-size:14.5px;line-height:1.45;transition:width .2s ease,height .2s ease}',
+      '.panel.expanded{width:680px;max-width:calc(100vw - 44px);height:82vh;max-height:820px}',
       '.head{background:#0E2A22;color:#fff;padding:14px 16px 0;display:flex;flex-direction:column;gap:10px}',
       '.head-row{display:flex;align-items:center;gap:10px}',
       '.head-avatar{width:36px;height:36px;border-radius:50%;background:#D5F26B;color:#0F1A16;font-weight:700;font-size:16px;display:flex;align-items:center;justify-content:center;flex-shrink:0}',
       '.head-title{font-weight:700;font-size:15px;color:#fff}',
+      '.head-actions{margin-left:auto;display:flex;align-items:center;gap:2px}',
+      '.head-btn{background:transparent;border:0;color:#fff;font-size:18px;cursor:pointer;line-height:1;padding:6px 7px;border-radius:8px;opacity:.85;display:inline-flex;align-items:center;justify-content:center;transition:background .15s ease,opacity .15s ease}',
+      '.head-btn:hover{opacity:1;background:rgba(255,255,255,.12)}',
       '.x{margin-left:auto;background:transparent;border:0;color:#fff;font-size:22px;cursor:pointer;line-height:1;padding:2px 8px;opacity:.85}',
       '.x:hover{opacity:1}',
       '.tabs{display:flex;gap:4px;margin-top:2px}',
@@ -157,6 +161,8 @@
       '.lbl{font-size:11px;font-weight:700;color:#166534;margin-bottom:2px}',
       '.tm{font-size:10px;opacity:.65;margin-top:3px}',
       '.sys{background:#E3F4D3;font-size:12.5px;max-width:100%;text-align:center;border-radius:12px;padding:6px 12px;margin:8px 0;color:#0F1A16}',
+      '.sys.sys-transfer{background:#EFF6FF;color:#1E40AF;border:1px solid #BFDBFE}',
+      '.sys.sys-left{background:#F1F5F9;color:#475569;border:1px solid #E2E8F0}',
       '.typing{display:inline-flex;gap:4px;padding:10px 14px;background:#fff;border:1px solid #E1E4DC;border-radius:16px;margin:4px 0 10px;align-items:center}',
       '.typing i{width:6px;height:6px;border-radius:50%;background:#9AA59F;display:inline-block;animation:ehcb 1s infinite}',
       '.typing-txt{font-size:12.5px;color:#64748b;margin-right:4px}',
@@ -213,7 +219,8 @@
       '.idcard h4{margin:0;font-size:14.5px}',
       '.choice{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:6px}',
       '.hidden{display:none!important}',
-      '@media (max-width:480px){.panel{inset:0;width:100%;max-width:100%;height:100%;max-height:100%;border-radius:0;bottom:0}}',
+      '@media (max-width:600px){.expand-btn{display:none}}',
+      '@media (max-width:480px){.panel,.panel.expanded{inset:0;width:100%;max-width:100%;height:100%;max-height:100%;border-radius:0;bottom:0}}',
     ].join('');
   }
   applyStyles('#0F1A16', 'right');
@@ -564,11 +571,34 @@
     });
   }
 
+  function expandIcon(expanded) {
+    var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('width', '16');
+    svg.setAttribute('height', '16');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2.1');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    var paths = expanded
+      ? ['M4 14h6v6', 'M20 10h-6V4', 'M14 10l7-7', 'M3 21l7-7']
+      : ['M15 3h6v6', 'M9 21H3v-6', 'M21 3l-7 7', 'M3 21l7-7'];
+    paths.forEach(function (d) {
+      var p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      p.setAttribute('d', d);
+      svg.appendChild(p);
+    });
+    return svg;
+  }
+
   // ------------------------------------------------------------------ render
   function render() {
     badgeEl.textContent = S.unread > 9 ? '9+' : String(S.unread);
     badgeEl.classList.toggle('hidden', !S.unread || S.open);
     panel.classList.toggle('hidden', !S.open);
+    panel.classList.toggle('expanded', !!S.expanded);
     launcher.setAttribute('aria-expanded', S.open ? 'true' : 'false');
     if (!S.open) return;
 
@@ -592,7 +622,20 @@
           h('div', { class: 'head-avatar', text: initial }),
           h('div', { style: 'flex:1;min-width:0' },
             h('div', { class: 'head-title', text: brand })),
-          h('button', { class: 'x', 'aria-label': 'Close chat', onclick: function () { toggle(false); } }, '✕')),
+          h('div', { class: 'head-actions' },
+            h('button', {
+              class: 'head-btn expand-btn',
+              type: 'button',
+              title: S.expanded ? 'Collapse window' : 'Expand window',
+              'aria-label': S.expanded ? 'Collapse window' : 'Expand window',
+              'aria-pressed': S.expanded ? 'true' : 'false',
+              onclick: function () {
+                S.expanded = !S.expanded;
+                store.set('expanded', S.expanded ? '1' : '');
+                render();
+              }
+            }, expandIcon(S.expanded)),
+            h('button', { class: 'head-btn', type: 'button', title: 'Close chat', 'aria-label': 'Close chat', onclick: function () { toggle(false); } }, '✕'))),
         h('div', { class: 'tabs', role: 'tablist' },
           h('button', { class: 'tab' + (S.tab === 'chat' ? ' on' : ''), role: 'tab', 'aria-selected': S.tab === 'chat' ? 'true' : 'false', onclick: function () { S.tab = 'chat'; render(); } }, 'Chat'),
           h('button', { class: 'tab' + (S.tab === 'tickets' ? ' on' : ''), role: 'tab', 'aria-selected': S.tab === 'tickets' ? 'true' : 'false', onclick: function () { S.tab = 'tickets'; if (S.customer) refreshCustomer(); render(); } }, 'Tickets'))),
@@ -721,83 +764,85 @@
           value: S.idEmail || ''
         });
         var sendBtn = h('button', { class: 'pill-send', type: 'submit', disabled: S.sending }, S.sending ? '…' : 'Send');
-        foot = h('form', { class: 'pill-row', onsubmit: function (e) {
-          e.preventDefault();
-          var v = email.value.trim();
-          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) { S.error = 'Please enter a valid email address.'; render(); return; }
-          S.sending = true; S.error = ''; render();
-          call('POST', '/customer/identify', { property_key: cfg.propertyKey, email: v }).then(function (r) {
-            S.sending = false;
-            if (!r.ok) { S.error = r.message; render(); return; }
-            S.idEmail = v;
-            S.idStep = r.json.data.exists ? 'enter' : 'create';
-            if (r.json.data.locked) S.error = 'Too many wrong PINs. Please wait a little, or use "Forgot PIN".';
-            render();
-          });
-        } }, email, sendBtn);
+        foot = h('form', {
+          class: 'pill-row', onsubmit: function (e) {
+            e.preventDefault();
+            var v = email.value.trim();
+            if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) { S.error = 'Please enter a valid email address.'; render(); return; }
+            S.sending = true; S.error = ''; render();
+            call('POST', '/customer/identify', { property_key: cfg.propertyKey, email: v }).then(function (r) {
+              S.sending = false;
+              if (!r.ok) { S.error = r.message; render(); return; }
+              S.idEmail = v;
+              S.idStep = r.json.data.exists ? 'enter' : 'create';
+              if (r.json.data.locked) S.error = 'Too many wrong PINs. Please wait a little, or use "Forgot PIN".';
+              render();
+            });
+          }
+        }, email, sendBtn);
       } else {
-      body.appendChild(meSay(S.idEmail));
-      var isCreate = S.idStep === 'create';
-      var isConfirm = S.idStep === 'confirm';
-      var isEnter = S.idStep === 'enter';
+        body.appendChild(meSay(S.idEmail));
+        var isCreate = S.idStep === 'create';
+        var isConfirm = S.idStep === 'confirm';
+        var isEnter = S.idStep === 'enter';
 
-      var promptMsg = isEnter
-        ? 'Welcome back! Enter your 6-digit Chat PIN to continue where you left off.'
-        : (isConfirm
-          ? 'Please re-enter your 6-digit Chat PIN to confirm.'
-          : 'Set a 6-digit Chat PIN. Next time, your email + this PIN opens all your chats and tickets.');
-      body.appendChild(botSay(promptMsg));
+        var promptMsg = isEnter
+          ? 'Welcome back! Enter your 6-digit Chat PIN to continue where you left off.'
+          : (isConfirm
+            ? 'Please re-enter your 6-digit Chat PIN to confirm.'
+            : 'Set a 6-digit Chat PIN. Next time, your email + this PIN opens all your chats and tickets.');
+        body.appendChild(botSay(promptMsg));
 
-      var cardTitle = isEnter ? 'Enter Chat PIN' : (isConfirm ? 'Confirm Chat PIN' : 'Create Chat PIN');
-      var hintMsg = isEnter
-        ? (S.sending ? 'Checking…' : '6 digits, numbers only.')
-        : (isConfirm ? 'Re-enter the same 6 digits.' : '6 digits, numbers only. Keep it safe.');
+        var cardTitle = isEnter ? 'Enter Chat PIN' : (isConfirm ? 'Confirm Chat PIN' : 'Create Chat PIN');
+        var hintMsg = isEnter
+          ? (S.sending ? 'Checking…' : '6 digits, numbers only.')
+          : (isConfirm ? 'Re-enter the same 6 digits.' : '6 digits, numbers only. Keep it safe.');
 
-      var onPinComplete = function (pin) {
-        if (isEnter) {
-          customerAuth('login', { email: S.idEmail, pin: pin });
-        } else if (isCreate) {
-          S.createPin = pin;
-          S.idStep = 'confirm';
-          S.clearPin = true;
-          S.error = '';
-          render();
-          S.clearPin = false;
-        } else if (isConfirm) {
-          if (pin === S.createPin) {
-            customerAuth('signup', { email: S.idEmail, pin: pin });
-          } else {
-            S.createPin = '';
-            S.idStep = 'create';
+        var onPinComplete = function (pin) {
+          if (isEnter) {
+            customerAuth('login', { email: S.idEmail, pin: pin });
+          } else if (isCreate) {
+            S.createPin = pin;
+            S.idStep = 'confirm';
             S.clearPin = true;
-            S.error = 'PINs do not match. Please enter your PIN again.';
+            S.error = '';
             render();
             S.clearPin = false;
+          } else if (isConfirm) {
+            if (pin === S.createPin) {
+              customerAuth('signup', { email: S.idEmail, pin: pin });
+            } else {
+              S.createPin = '';
+              S.idStep = 'create';
+              S.clearPin = true;
+              S.error = 'PINs do not match. Please enter your PIN again.';
+              render();
+              S.clearPin = false;
+            }
           }
+        };
+
+        var choices = [];
+        if (isConfirm) {
+          choices.push(h('button', { class: 'link', type: 'button', onclick: function () { S.idStep = 'create'; S.createPin = ''; S.clearPin = true; S.error = ''; render(); S.clearPin = false; } }, 'Re-enter PIN'));
         }
-      };
+        if (isEnter) {
+          choices.push(h('button', { class: 'link', type: 'button', onclick: function () { S.screen = 'forgot'; S.forgotEmail = S.idEmail; S.error = ''; render(); } }, 'Forgot PIN?'));
+          choices.push(h('button', { class: 'link', type: 'button', onclick: function () { S.idStep = 'create'; S.createPin = ''; S.clearPin = true; S.error = ''; render(); S.clearPin = false; } }, 'Create a new PIN'));
+        }
+        if (isCreate) {
+          choices.push(h('button', { class: 'link', type: 'button', onclick: function () { S.idStep = 'enter'; S.clearPin = true; S.error = ''; render(); S.clearPin = false; } }, 'Already have a PIN? Enter it'));
+          choices.push(h('button', { class: 'link', type: 'button', onclick: function () { S.screen = 'forgot'; S.forgotEmail = S.idEmail; S.error = ''; render(); } }, 'Forgot PIN?'));
+        }
+        choices.push(h('button', { class: 'link', type: 'button', onclick: function () { S.idStep = 'email'; S.createPin = ''; S.clearPin = true; S.error = ''; render(); S.clearPin = false; } }, 'Use a different email'));
 
-      var choices = [];
-      if (isConfirm) {
-        choices.push(h('button', { class: 'link', type: 'button', onclick: function () { S.idStep = 'create'; S.createPin = ''; S.clearPin = true; S.error = ''; render(); S.clearPin = false; } }, 'Re-enter PIN'));
+        body.appendChild(h('div', { class: 'idcard' },
+          h('h4', { text: cardTitle }),
+          pinBoxes(onPinComplete),
+          h('div', { class: 'hint', text: hintMsg }),
+          h('div', { class: 'choice' }, choices)));
+        foot = null;
       }
-      if (isEnter) {
-        choices.push(h('button', { class: 'link', type: 'button', onclick: function () { S.screen = 'forgot'; S.forgotEmail = S.idEmail; S.error = ''; render(); } }, 'Forgot PIN?'));
-        choices.push(h('button', { class: 'link', type: 'button', onclick: function () { S.idStep = 'create'; S.createPin = ''; S.clearPin = true; S.error = ''; render(); S.clearPin = false; } }, 'Create a new PIN'));
-      }
-      if (isCreate) {
-        choices.push(h('button', { class: 'link', type: 'button', onclick: function () { S.idStep = 'enter'; S.clearPin = true; S.error = ''; render(); S.clearPin = false; } }, 'Already have a PIN? Enter it'));
-        choices.push(h('button', { class: 'link', type: 'button', onclick: function () { S.screen = 'forgot'; S.forgotEmail = S.idEmail; S.error = ''; render(); } }, 'Forgot PIN?'));
-      }
-      choices.push(h('button', { class: 'link', type: 'button', onclick: function () { S.idStep = 'email'; S.createPin = ''; S.clearPin = true; S.error = ''; render(); S.clearPin = false; } }, 'Use a different email'));
-
-      body.appendChild(h('div', { class: 'idcard' },
-        h('h4', { text: cardTitle }),
-        pinBoxes(onPinComplete),
-        h('div', { class: 'hint', text: hintMsg }),
-        h('div', { class: 'choice' }, choices)));
-      foot = null;
-    }
     }
     return h('div', { style: 'display:flex;flex-direction:column;flex:1;min-height:0' }, body, alerts(), foot);
   }
@@ -885,7 +930,14 @@
       if (holding && m.sender_type === 'bot' && (m.seq || 0) > S.holdAfterSeq) return; // shown once "Checking…" has run
       if (m.sender_type === 'system') {
         var sysContent = (m.content || '').replace(/\b(?:SaluteHost\s+)?Admin\b/gi, defaultStaffLabel);
-        body.appendChild(h('div', { class: 'sys', text: sysContent }));
+        var ev = (m.metadata && m.metadata.event) || '';
+        var sysClass = 'sys';
+        if (ev === 'transferred' || /transferred/i.test(sysContent)) {
+          sysClass += ' sys-transfer';
+        } else if (ev === 'agent_left' || ev === 'closed' || ev === 'agent_busy_wait' || /left the conversation|has been closed/i.test(sysContent)) {
+          sysClass += ' sys-left';
+        }
+        body.appendChild(h('div', { class: sysClass, text: sysContent }));
         return;
       }
       var mine = m.sender_type === 'visitor';
@@ -926,9 +978,11 @@
     var csat = null;
     if (closed && (!S.status || S.status.csat_enabled !== false)) {
       csat = h('div', { class: 'card' }, h('div', { class: 'muted', text: 'How did we do?' }), h('div', { class: 'stars' }, [1, 2, 3, 4, 5].map(function (n) {
-        return h('button', { 'aria-label': n + ' stars', onclick: function () {
-          call('POST', '/conversations/' + encodeURIComponent(S.conversation.id) + '/rate', { property_key: cfg.propertyKey, visitor_token: S.visitor.token, rating: n }).then(function (r) { S.notice = r.ok ? 'Thank you for your feedback!' : r.message; render(); });
-        } }, '★');
+        return h('button', {
+          'aria-label': n + ' stars', onclick: function () {
+            call('POST', '/conversations/' + encodeURIComponent(S.conversation.id) + '/rate', { property_key: cfg.propertyKey, visitor_token: S.visitor.token, rating: n }).then(function (r) { S.notice = r.ok ? 'Thank you for your feedback!' : r.message; render(); });
+          }
+        }, '★');
       })));
     }
 

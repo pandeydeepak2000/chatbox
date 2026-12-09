@@ -171,6 +171,16 @@ class SupportBot
             'hi' => 'मुझे आपकी बात ठीक से समझ नहीं आई। कृपया बताएं कि मैं {brand} की सेवाओं में आपकी कैसे मदद कर सकता हूँ?',
             'hi-Latn' => 'Mujhe aapki baat theek se samajh nahi aayi. Please batayein ki main {brand} ki services mein aapki kaise madad kar sakta hoon?',
         ],
+        'assistant_resumed' => [
+            'en' => "I'm here to help! How can I assist you with {brand}'s services today?",
+            'hi' => 'मैं यहाँ आपकी मदद के लिए हूँ! बताइए, मैं {brand} की सेवाओं में आपकी कैसे मदद कर सकता हूँ?',
+            'hi-Latn' => 'Main yahan aapki madad ke liye hoon! Batayein, main {brand} ki services mein aapki kaise help kar sakta hoon?',
+        ],
+        'agent_busy_wait' => [
+            'en' => 'Our support team has received your messages and will reply shortly.',
+            'hi' => 'हमारी सपोर्ट टीम को आपके संदेश मिल गए हैं और वे जल्द ही जवाब देंगे।',
+            'hi-Latn' => 'Hamari support team ko aapke messages mil gaye hain aur woh jald hi reply karenge.',
+        ],
     ];
 
     /**
@@ -184,6 +194,8 @@ class SupportBot
         // Tracked even while a person handles the chat: the ticket confirmation that may follow uses it.
         $lang = self::updateLanguage($conversation, $text);
         if ($conversation->handler === 'human' && ! self::resumeWhileTicketWaits($conversation)) {
+            self::notifyIfAgentSilent($conversation, $lang);
+
             return null;
         }
 
@@ -330,6 +342,101 @@ class SupportBot
         }
 
         return self::transferSeniorDepartment($conversation, $message, $lang, 'ai_escalation');
+    }
+
+    /**
+     * Reply to a waiting customer message right after staff hands the chat back to the assistant.
+     * Never escalates back to human so handler remains 'ai'.
+     */
+    public static function handleAfterResume(Conversation $conversation, Message $message): ?Message
+    {
+        $conversation->refresh()->loadMissing('property.tenant');
+        if ($conversation->handler !== 'ai') {
+            return null;
+        }
+
+        $text = (string) $message->content;
+        $lang = self::updateLanguage($conversation, $text);
+
+        if (self::asksWhoCreated($text)) {
+            return self::botReply($conversation, self::t('creator', $lang, self::identityVars($conversation->property)), ['source' => 'identity']);
+        }
+        if (self::asksIfAutomated($text)) {
+            return self::botReply($conversation, self::t('identity', $lang, self::identityVars($conversation->property)), ['source' => 'identity']);
+        }
+        if (SearchText::isLanguageSwitchOnly($text)) {
+            $other = SearchText::requestedOtherLanguage($text);
+            if ($other !== null && SearchText::requestedLanguage($text) === null) {
+                return self::botReply($conversation, self::t('language_switched_other', $lang, ['language' => $other]), ['source' => 'language_switch', 'language' => $other]);
+            }
+
+            return self::botReply($conversation, self::t('language_switched', $lang), ['source' => 'language_switch', 'language' => $lang]);
+        }
+        if ($small = self::smallTalk($text)) {
+            return self::botReply($conversation, self::t($small, $lang), ['source' => 'small_talk']);
+        }
+        if (self::isHello($text)) {
+            return self::botReply($conversation, self::t('hello_again', $lang), ['source' => 'small_talk']);
+        }
+        if (self::isAbusiveOrRude($text)) {
+            return self::botReply($conversation, self::t('polite_boundary', $lang, ['brand' => self::brand($conversation->property)]), ['source' => 'polite_boundary']);
+        }
+
+        $settings = AiSetting::forTenant($conversation->property->tenant_id);
+        if ($faq = self::faqMatch($conversation->property, $text)) {
+            $naturalAi = (bool) (($conversation->property?->tenant?->settings ?? [])['natural_ai_replies'] ?? false);
+            if (($naturalAi || ($lang !== 'en' && SearchText::language((string) $faq->answer) !== $lang))
+                && AiBudgetService::blockReason($settings, $conversation->visitor_id) === null) {
+                return self::deferToAi($conversation, $message);
+            }
+
+            return self::botReply($conversation, $faq->answer . self::t('faq_footer', $lang), ['source' => 'faq', 'faq_id' => $faq->id]);
+        }
+
+        if (AiBudgetService::blockReason($settings, $conversation->visitor_id) === null) {
+            return self::deferToAi($conversation, $message);
+        }
+
+        return self::botReply($conversation, self::t('assistant_resumed', $lang, ['brand' => self::brand($conversation->property)]), ['source' => 'assistant_resumed']);
+    }
+
+    /** If a human replied once and the customer sends 3+ unanswered messages, post one polite wait notice. */
+    private static function notifyIfAgentSilent(Conversation $conversation, string $lang): void
+    {
+        if ($conversation->support_state !== ConversationStateMachine::AGENT_ACTIVE || $conversation->status === 'closed') {
+            return;
+        }
+        $lastAgent = Message::where('conversation_id', $conversation->id)
+            ->where('sender_type', 'agent')
+            ->where('visibility', 'public')
+            ->orderByDesc('seq')
+            ->first();
+        if (! $lastAgent) {
+            return;
+        }
+        $alreadyNotified = Message::where('conversation_id', $conversation->id)
+            ->where('sender_type', 'system')
+            ->where('seq', '>', $lastAgent->seq)
+            ->where('metadata->event', 'agent_busy_wait')
+            ->exists();
+        if ($alreadyNotified) {
+            return;
+        }
+        $unanswered = Message::where('conversation_id', $conversation->id)
+            ->where('sender_type', 'visitor')
+            ->where('seq', '>', $lastAgent->seq)
+            ->count();
+        if ($unanswered >= 3) {
+            Message::create([
+                'conversation_id' => $conversation->id,
+                'sender_type' => 'system',
+                'message_type' => 'text',
+                'is_automated' => true,
+                'content' => self::t('agent_busy_wait', $lang),
+                'metadata' => ['event' => 'agent_busy_wait'],
+                'is_read' => true,
+            ]);
+        }
     }
 
     /**
@@ -579,9 +686,9 @@ class SupportBot
 
         return (bool) preg_match('/\b(are|r)\s+(you|u)\s+(a\s+|an\s+)?(real\s+)?(bot|robot|chat\s*bot|ai|automated|machine|human|person|real|live|agent)\b'
             . '|\b(is\s+this|this\s+is)\s+(a\s+|an\s+)?(bot|robot|ai|automated|human|real\s+person|auto\s*reply)\b'
-            . '|\b(kya|kyaa)\s+(aap|ap|tum|ye|yeh|this)\b.{0,25}\b(bot|robot|ai|human|insaan|insan|real|automatic|auto)\b'
-            . '|\b(aap|ap|tum|ye|yeh)\s+(bot|robot|insaan|insan|human)\s*(ho|hai|hain|h)?\b'
-            . '|\b(bot|robot)\s+(ho|hai|hain|h)\b/iu', $text)
+            . '|\b(kya|kyaa)\s+(aap|ap|tum|tm|ye|yeh|this)\b.{0,25}\b(bot|robot|ai|human|insaan|insan|real|automatic|auto)\b'
+            . '|\b(aap|ap|tum|tm|ye|yeh)\s+(bot|robot|ai|insaan|insan|human)\s*(ho|hai|hain|h)?\b'
+            . '|\b(bot|robot|ai)\s+(ho|hai|hain|h)\b/iu', $text)
             || (bool) preg_match('/(क्या\s+(आप|यह|ये).{0,20}(बॉट|रोबोट|इंसान|एआई|ऑटोमैटिक))|((बॉट|रोबोट)\s+(हो|है|हैं))/u', $text);
     }
 

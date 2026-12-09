@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { api, fmt, uid } from '@/lib/api';
-import { ArrowLeft, ArrowRightLeft, Ban, Bot, FileText, Hand, Lock, MessageSquareText, Paperclip, Play, RotateCcw, Send, Ticket, UserCheck, XCircle } from 'lucide-react';
+import { ArrowLeft, ArrowRightLeft, Ban, Bot, FileText, Hand, Lock, LogOut, MessageSquareText, Paperclip, RotateCcw, Send, Ticket, UserCheck, XCircle } from 'lucide-react';
 import { Badge, Button, Empty, ErrorBox, Field, Loading, MessageText, Modal, SearchInput, Select, Tabs, statusTone, useAction, useApi } from '@/components/ui';
 
 const initials = (n) => (n || '?').split(/[\s@]+/).filter(Boolean).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
@@ -115,13 +115,13 @@ function Conversation({ id, ctx, onBack, onChanged }) {
         <div className="row gap-sm wrap">
           {c.handler === 'ai'
             ? <Button size="sm" variant="primary" disabled={busy} onClick={() => action(`/chat/conversations/${id}/takeover`, {}, 'You are now handling this chat. Assistant replies are paused.')}><Hand size={14} />Take over</Button>
-            : <Button size="sm" disabled={busy} onClick={() => run(async () => {
+            : <Button size="sm" disabled={busy} title="Leave this conversation and hand back to the Support Assistant" onClick={() => run(async () => {
               try { await api(`/chat/conversations/${id}/resume-ai`, { method: 'POST' }); } catch (e) {
                 if (e.status === 409 && window.confirm(`${e.message}`)) await api(`/chat/conversations/${id}/resume-ai`, { method: 'POST', body: { confirm_open_ticket: true } });
                 else throw e;
               }
               refresh();
-            }, 'Assistant replies resumed')}><Play size={14} />Resume AI</Button>}
+            }, 'You left the conversation. Assistant replies resumed.')}><LogOut size={14} />Leave chat</Button>}
           {c.assigned_agent_id !== ctx.me.user.id && <Button size="sm" onClick={() => action(`/chat/conversations/${id}/assign`, {}, 'Assigned to you')}><UserCheck size={14} />Assign to me</Button>}
           <Button size="sm" onClick={() => setModal('transfer')}><ArrowRightLeft size={14} />Transfer</Button>
           {!c.open_ticket && <Button size="sm" onClick={() => setModal('ticket')}><Ticket size={14} />Create ticket</Button>}
@@ -210,7 +210,7 @@ function TransferModal({ id, departments, onClose, onDone }) {
         onDone(); onClose();
       }, 'Conversation transferred')}>Transfer</Button>
     }>
-      <p className="muted small">Move this chat to another department, a colleague, or both. They are notified immediately.</p>
+      <p className="muted small">Move this chat to another department, a colleague, or both. The customer is notified of the transfer in chat.</p>
       <Field label="Department"><Select value={dept} onChange={setDept} placeholder="Keep current department" options={departments.map((d) => ({ value: d.id, label: d.name }))} /></Field>
       <Field label="Team member"><Select value={agent} onChange={setAgent} placeholder="Keep current assignee" options={(agents.data?.data || []).map((a) => ({ value: a.id, label: `${a.name}${a.is_online ? ' (online)' : ''}` }))} /></Field>
     </Modal>

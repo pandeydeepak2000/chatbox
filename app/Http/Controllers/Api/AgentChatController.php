@@ -8,12 +8,15 @@ use App\Http\Controllers\Controller;
 use App\Models\CannedResponse;
 use App\Models\Conversation;
 use App\Models\Department;
+use App\Models\Escalation;
 use App\Models\Message;
 use App\Models\Property;
 use App\Models\User;
 use App\Models\Visitor;
 use App\Services\AttachmentService;
 use App\Services\Audit;
+use App\Services\ConversationStateMachine;
+use App\Services\Notifier;
 use App\Services\TranscriptService;
 use App\Services\WebhookService;
 use App\Support\SafeText;
@@ -261,10 +264,19 @@ class AgentChatController extends Controller
     {
         $user = $request->user();
         $conversation = $this->findAuthorizedConversation($user, $id);
+        $conversation->loadMissing('property.tenant', 'assignedAgent');
 
         $validated = $request->validate([
             'status' => ['required', 'string', 'in:unassigned,open,pending,closed'],
         ]);
+
+        $prevStatus = $conversation->status;
+        $wasHuman = $conversation->handler === 'human'
+            || in_array($conversation->support_state, [
+                ConversationStateMachine::AGENT_ACTIVE,
+                ConversationStateMachine::AGENT_ASSIGNED,
+                ConversationStateMachine::WAITING_FOR_CUSTOMER,
+            ], true);
 
         $status = $validated['status'];
         $closedAt = $status === 'closed' ? now() : null;
@@ -275,6 +287,32 @@ class AgentChatController extends Controller
         ]);
 
         if ($status === 'closed') {
+            if ($prevStatus !== 'closed') {
+                Escalation::where('conversation_id', $conversation->id)
+                    ->where('status', 'waiting')
+                    ->update([
+                        'status' => 'cancelled',
+                        'open_key' => null,
+                        'finalized_at' => now(),
+                        'finalized_via' => 'closed',
+                    ]);
+                ConversationStateMachine::moveTo($conversation, ConversationStateMachine::CLOSED, $user, 'closed');
+                $displayName = self::formatAgentDisplayName($conversation->assignedAgent ?? $user, $conversation->property);
+                $closeMsg = Message::create([
+                    'conversation_id' => $conversation->id,
+                    'sender_type' => 'system',
+                    'sender_id' => $user->id,
+                    'message_type' => 'text',
+                    'is_automated' => true,
+                    'content' => $wasHuman
+                        ? "{$displayName} has left the conversation. This conversation has been closed."
+                        : 'This conversation has been closed.',
+                    'metadata' => ['event' => 'closed', 'agent_left' => $wasHuman],
+                    'is_read' => true,
+                ]);
+                $this->safeBroadcast(fn () => broadcast(new MessageSent($closeMsg))->toOthers());
+            }
+
             WebhookService::dispatch($conversation->property, 'conversation.closed', [
                 'conversation_id' => $conversation->id,
                 'closed_by' => $user->name,
@@ -283,6 +321,22 @@ class AgentChatController extends Controller
                     'name' => $conversation->visitor?->name,
                 ],
             ]);
+        } elseif ($prevStatus === 'closed' && $status === 'open') {
+            $targetState = $conversation->handler === 'human'
+                ? ConversationStateMachine::AGENT_ACTIVE
+                : ConversationStateMachine::AUTO_HANDLING;
+            ConversationStateMachine::moveTo($conversation, $targetState, $user, 'reopened');
+            $reopenMsg = Message::create([
+                'conversation_id' => $conversation->id,
+                'sender_type' => 'system',
+                'sender_id' => $user->id,
+                'message_type' => 'text',
+                'is_automated' => true,
+                'content' => 'This conversation has been reopened.',
+                'metadata' => ['event' => 'reopened'],
+                'is_read' => true,
+            ]);
+            $this->safeBroadcast(fn () => broadcast(new MessageSent($reopenMsg))->toOthers());
         }
 
         return response()->json([
@@ -299,6 +353,7 @@ class AgentChatController extends Controller
     {
         $user = $request->user();
         $conversation = $this->findAuthorizedConversation($user, $id);
+        $conversation->loadMissing('property.tenant', 'department', 'assignedAgent');
 
         $validated = $request->validate([
             'department_id' => ['nullable', 'string'],
@@ -320,22 +375,63 @@ class AgentChatController extends Controller
         }
         if (array_key_exists('agent_id', $validated)) {
             $updates['assigned_agent_id'] = $validated['agent_id'];
+            if ($validated['agent_id'] && $conversation->status === 'unassigned') {
+                $updates['status'] = 'open';
+            }
         }
 
-        $conversation->update($updates);
+        if (! empty($updates)) {
+            $conversation->update($updates);
+        }
 
-        if (!empty($validated['agent_id'])) {
-            $targetAgent = User::find($validated['agent_id']);
-            $agentName = $targetAgent ? $targetAgent->name : 'another agent';
+        $targetDept = ! empty($validated['department_id']) ? Department::find($validated['department_id']) : null;
+        $targetAgent = ! empty($validated['agent_id']) ? User::find($validated['agent_id']) : null;
+
+        if ($targetAgent && $targetAgent->id !== $user->id) {
+            ConversationStateMachine::moveTo($conversation, ConversationStateMachine::AGENT_ASSIGNED, $user, 'transferred');
+            Notifier::toUsers(
+                collect([$targetAgent]),
+                'conversation.transferred',
+                'Conversation transferred to you',
+                $conversation->visitor?->email ?: $conversation->visitor?->name ?: 'Customer conversation',
+                ['conversation_id' => $conversation->id]
+            );
+        } elseif ($targetDept && empty($validated['agent_id']) && $conversation->support_state === ConversationStateMachine::AGENT_ACTIVE) {
+            ConversationStateMachine::moveTo($conversation, ConversationStateMachine::QUEUED_FOR_TEAM, $user, 'transferred_department');
+        }
+
+        if ($targetAgent || $targetDept) {
+            $actorName = self::formatAgentDisplayName($user, $conversation->property);
+            $targetAgentName = $targetAgent ? self::formatAgentDisplayName($targetAgent, $conversation->property) : null;
+            $targetDeptName = $targetDept?->name;
+
+            if ($targetAgentName && $targetDeptName) {
+                $transferText = "{$actorName} transferred the conversation to {$targetAgentName} ({$targetDeptName}).";
+            } elseif ($targetAgentName) {
+                $transferText = "{$actorName} transferred the conversation to {$targetAgentName}.";
+            } else {
+                $transferText = "{$actorName} transferred the conversation to {$targetDeptName}.";
+            }
+
             $transferMsg = Message::create([
                 'conversation_id' => $conversation->id,
                 'sender_type' => 'system',
-                'sender_id' => $validated['agent_id'],
+                'sender_id' => $user->id,
                 'message_type' => 'text',
-                'content' => "🔄 Chat transferred to {$agentName}.",
+                'is_automated' => true,
+                'content' => $transferText,
+                'metadata' => [
+                    'event' => 'transferred',
+                    'department_id' => $targetDept?->id,
+                    'agent_id' => $targetAgent?->id,
+                ],
                 'is_read' => true,
             ]);
             $this->safeBroadcast(fn () => broadcast(new MessageSent($transferMsg))->toOthers());
+            Audit::record('conversation.transferred', $conversation, [
+                'department_id' => $targetDept?->id,
+                'agent_id' => $targetAgent?->id,
+            ], $user, $conversation->property?->tenant_id);
         }
 
         return response()->json([
