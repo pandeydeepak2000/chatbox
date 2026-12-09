@@ -82,8 +82,10 @@ class SearchText
         $words = preg_split('/[^a-z]+/', mb_strtolower($text), -1, PREG_SPLIT_NO_EMPTY) ?: [];
         $hinglish = ['hai', 'hain', 'kya', 'kaise', 'mera', 'meri', 'mujhe', 'nahi', 'karna', 'karo', 'chahiye', 'kyun', 'aap', 'bhai', 'batao', 'kab', 'raha', 'rahi', 'gaya', 'mein', 'ho', 'ji', 'krna', 'kardo',
             'kaun', 'kal', 'aaj', 'kahan', 'kaha', 'kitna', 'kitne', 'kuch', 'bata', 'batana', 'sakta', 'sakte', 'karein', 'kijiye', 'nahin', 'accha', 'achha', 'theek', 'wala', 'wali', 'kaisa', 'kaisi', 'lekin', 'magar', 'abhi', 'bahut', 'bohot', 'jeetega', 'kyu', 'kyon', 'hoga', 'hogi', 'tha', 'thi',
-            'namaste', 'namaskar', 'haan', 'bhi', 'kar', 'kr', 'kro', 'bolo', 'samajh', 'samjha', 'chahie', 'chaiye', 'chiaye', 'madad', 'lena', 'leni', 'milega', 'milta', 'kitni', 'konsa', 'kaunsa', 'dijiye', 'bataiye', 'bataye', 'humko', 'hamara', 'aapka', 'aapki', 'apna', 'apne', 'thik', 'sasta', 'sasti', 'saste', 'paisa', 'paise', 'wapas', 'wapis', 'yaar', 'dost', 'bhaiya', 'baat', 'karni'];
-        $strong = ['chahiye', 'chahie', 'chaiye', 'chiaye', 'kya', 'kaise', 'mujhe', 'humko', 'nahi', 'nahin', 'batao', 'bataiye', 'bataye', 'samjhao', 'dijiye', 'milega', 'kitna', 'kitne', 'kitni', 'konsa', 'kaunsa', 'sasta', 'sasti', 'saste', 'wapas', 'wapis', 'namaste', 'namaskar', 'shukriya', 'dhanyavaad'];
+            'namaste', 'namaskar', 'haan', 'bhi', 'kar', 'kr', 'kro', 'bolo', 'samajh', 'samjha', 'chahie', 'chaiye', 'chiaye', 'madad', 'lena', 'leni', 'milega', 'milta', 'kitni', 'konsa', 'kaunsa', 'dijiye', 'bataiye', 'bataye', 'humko', 'hamara', 'aapka', 'aapki', 'apna', 'apne', 'thik', 'sasta', 'sasti', 'saste', 'paisa', 'paise', 'wapas', 'wapis', 'yaar', 'dost', 'bhaiya', 'baat', 'karni',
+            'tu', 'tum', 'chutiya', 'bakwas', 'bakwaas', 'pagal', 'ghatiya', 'bc', 'mc', 'bsdk', 'harami', 'kamina', 'bewakoof', 'bekar', 'bekaar'];
+        $strong = ['chahiye', 'chahie', 'chaiye', 'chiaye', 'kya', 'kaise', 'mujhe', 'humko', 'nahi', 'nahin', 'batao', 'bataiye', 'bataye', 'samjhao', 'dijiye', 'milega', 'kitna', 'kitne', 'kitni', 'konsa', 'kaunsa', 'sasta', 'sasti', 'saste', 'wapas', 'wapis', 'namaste', 'namaskar', 'shukriya', 'dhanyavaad',
+            'chutiya', 'bakwas', 'bakwaas', 'pagal', 'ghatiya', 'bsdk', 'harami', 'kamina', 'bewakoof'];
         $hits = count(array_intersect($words, $hinglish));
 
         return ($hits >= 2 || ($hits >= 1 && count($words) <= 4) || count(array_intersect($words, $strong)) >= 1) ? 'hi-Latn' : 'en';

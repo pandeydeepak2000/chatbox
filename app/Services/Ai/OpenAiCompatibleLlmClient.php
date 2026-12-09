@@ -38,6 +38,9 @@ class OpenAiCompatibleLlmClient implements LlmClient
             'messages' => array_merge([['role' => 'system', 'content' => $instructions]], $messages),
             'max_tokens' => max(256, min(8000, (int) $settings->max_output_tokens)),
         ];
+        if (! preg_match('/^(o1|o3|o4)/i', (string) $settings->model)) {
+            $payload['temperature'] = 0.1;
+        }
         if ($settings->jsonModeSupported()) {
             $payload['response_format'] = ['type' => 'json_object'];
         }

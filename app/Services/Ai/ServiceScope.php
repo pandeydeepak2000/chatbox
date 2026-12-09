@@ -23,6 +23,9 @@ final class ServiceScope
     /** Words that mark a support/service conversation for ANY hosting-type company (EN + Roman Hindi). */
     private const SERVICE_SIGNALS = '/\b(domain|domains|hosting|host|server|servers|vps|dns|nameserver|name\s*server|ssl|https|cpanel|whm|plesk|email|e-?mail|mail|webmail|mailbox|website|site|wordpress|wp|plugin|theme|plan|plans|pricing|price|prices|cost|billing|bill|invoice|payment|paid|refund|renew|renewal|order|account|login|log\s*in|password|username|ticket|support|backup|restore|database|mysql|php|ftp|sftp|ssh|ip\s*address|uptime|downtime|bandwidth|storage|disk|inode|migrate|migration|transfer|cloud|n8n|vpn|firewall|malware|virus|hacked|cdn|cache|redirect|subdomain|whois|registrar|license|upgrade|downgrade|cancel|suspend|suspended|activation|activate|error|500|502|503|404|403|slow|down|crash|nahi\s+chal|nahi\s+khul|khul\s+nahi|kaam\s+nahi|dikkat|samasya|problem|issue|bug)\b/iu';
 
+    /** Concrete hosting/product/technical signals excluding generic "price/cost" words that also appear in off-topic queries like "bitcoin price". */
+    private const CONCRETE_SERVICE_SIGNALS = '/\b(domain|domains|hosting|host|server|servers|vps|dns|nameserver|name\s*server|ssl|https|cpanel|whm|plesk|email|e-?mail|mail|webmail|mailbox|website|site|wordpress|wp|plugin|theme|plan|plans|billing|bill|invoice|payment|paid|refund|renew|renewal|order|account|login|log\s*in|password|username|ticket|backup|restore|database|mysql|php|ftp|sftp|ssh|ip\s*address|uptime|downtime|bandwidth|storage|disk|inode|migrate|migration|transfer|cloud|n8n|vpn|firewall|malware|virus|hacked|cdn|cache|redirect|subdomain|whois|registrar|license|upgrade|downgrade|cancel|suspend|suspended|activation|activate|error|500|502|503|404|403|slow|down|crash|nahi\s+chal|nahi\s+khul|khul\s+nahi|kaam\s+nahi|dikkat|samasya|problem|issue|bug)\b/iu';
+
     /** Unmistakably unrelated subjects. Matched only when no service signal is present. */
     private const OFF_TOPIC = [
         // sport
@@ -54,7 +57,7 @@ final class ServiceScope
         if ($text === '') {
             return false;
         }
-        if (preg_match(self::SERVICE_SIGNALS, $text)) {
+        if (preg_match(self::CONCRETE_SERVICE_SIGNALS, $text)) {
             return false;
         }
         if (self::sharesCompanyVocabulary($text, $property)) {
@@ -73,6 +76,12 @@ final class ServiceScope
     public static function looksServiceRelated(string $text, ?Property $property): bool
     {
         return (bool) preg_match(self::SERVICE_SIGNALS, $text) || self::sharesCompanyVocabulary($text, $property);
+    }
+
+    /** True when the message contains a concrete product, billing, account, or technical issue keyword. */
+    public static function hasConcreteIssue(string $text): bool
+    {
+        return (bool) preg_match(self::SERVICE_SIGNALS, $text);
     }
 
     private static function sharesCompanyVocabulary(string $text, ?Property $property): bool

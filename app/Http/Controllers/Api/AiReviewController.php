@@ -22,30 +22,72 @@ class AiReviewController extends Controller
         return $user;
     }
 
-    /** Recent automated answers with the customer question and the admin's own review. */
+    /** Recent bot replies (AI, FAQ, clarify, identity, polite boundary, language switch) with customer question and admin review. */
     public function answers(Request $request): JsonResponse
     {
         $admin = $this->admin($request);
-        $messages = Message::where('sender_type', 'bot')->where('metadata->source', 'ai')
+        $query = Message::where('sender_type', 'bot')
+            ->whereIn('metadata->source', AnswerReviewService::REVIEWABLE_SOURCES)
             ->whereHas('conversation.property', fn ($q) => $q->where('tenant_id', $admin->tenant_id))
-            ->with('conversation:id,property_id')->orderByDesc('created_at')->limit(50)->get();
+            ->with([
+                'conversation:id,property_id,customer_account_id,visitor_id',
+                'conversation.property:id,site_name',
+                'conversation.customerAccount:id,email',
+                'conversation.visitor:id,email,name',
+            ]);
+
+        $source = $request->query('source');
+        if (is_string($source) && in_array($source, AnswerReviewService::REVIEWABLE_SOURCES, true)) {
+            $query->where('metadata->source', $source);
+        }
+
+        $propertyId = $request->query('property_id');
+        if (is_string($propertyId) && $propertyId !== '') {
+            $query->whereHas('conversation', fn ($q) => $q->where('property_id', $propertyId));
+        }
+
+        if ($request->boolean('only_incorrect')) {
+            $incorrectIds = AiAnswerReview::where('tenant_id', $admin->tenant_id)
+                ->where('is_incorrect', true)
+                ->pluck('message_id');
+            $query->whereIn('id', $incorrectIds);
+        }
+
+        $search = trim((string) $request->query('search', ''));
+        $limit = $search !== '' ? 300 : 100;
+        $messages = $query->orderByDesc('created_at')->orderByDesc('seq')->limit($limit)->get();
 
         $reviews = AiAnswerReview::where('tenant_id', $admin->tenant_id)->where('reviewer_id', $admin->id)
             ->whereIn('message_id', $messages->pluck('id'))->get()->keyBy('message_id');
 
-        return response()->json(['success' => true, 'data' => $messages->map(function (Message $m) use ($reviews) {
+        $rows = $messages->map(function (Message $m) use ($reviews) {
             $r = $reviews->get($m->id);
+            $conv = $m->conversation;
+            $email = $conv?->customerAccount?->email ?: $conv?->visitor?->email;
 
             return [
                 'message_id' => $m->id,
                 'conversation_id' => $m->conversation_id,
-                'property_id' => $m->conversation?->property_id,
+                'property_id' => $conv?->property_id,
+                'property_name' => $conv?->property?->site_name,
+                'source' => $m->metadata['source'] ?? 'ai',
+                'customer_email' => $email,
                 'answer' => mb_substr((string) $m->content, 0, 1500),
                 'question' => Message::where('conversation_id', $m->conversation_id)->where('sender_type', 'visitor')->where('seq', '<', $m->seq)->orderByDesc('seq')->value('content'),
                 'created_at' => $m->created_at?->toIso8601String(),
                 'review' => $r ? $r->only(['id', 'rating', 'is_incorrect', 'correction_text', 'correction_status']) : null,
             ];
-        })->values()]);
+        });
+
+        if ($search !== '') {
+            $rows = $rows->filter(function (array $row) use ($search) {
+                return stripos((string) $row['answer'], $search) !== false
+                    || stripos((string) ($row['question'] ?? ''), $search) !== false
+                    || stripos((string) ($row['customer_email'] ?? ''), $search) !== false;
+            })->take(100);
+        }
+
+        return response()->json(['success' => true, 'data' => $rows->values()]);
     }
 
     public function review(Request $request, string $messageId): JsonResponse

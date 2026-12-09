@@ -219,4 +219,75 @@ class AiAdminReviewTest extends TestCase
         $this->artisan('chatbox:ai-regression')->assertFailed();
         $this->assertSame('fail', AiRegressionCase::first()->last_result);
     }
+
+    public function test_answer_review_logs_full_bot_history_and_approved_corrections_rank_above_older_faqs(): void
+    {
+        [, $aiMsg] = $this->oneAiAnswer();
+
+        // Create an older FAQ on siteA and clear cached empty FAQ list from oneAiAnswer()
+        \App\Models\Faq::create([
+            'property_id' => $this->siteA->id,
+            'category' => 'Domains',
+            'question' => 'What is the custom renewal fee for .org domains?',
+            'answer' => 'Old fee: Rs 1200 per year.',
+            'is_active' => true,
+        ]);
+        \Illuminate\Support\Facades\Cache::forget("prop_faqs_all_{$this->siteA->id}");
+
+        // Generate faq, identity, and polite_boundary replies in Company A chats
+        $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.11']);
+        [$tok1, $convFaq, $startRes] = $this->startChat($this->siteA, 'What is the custom renewal fee for .org domains?');
+        $startRes->assertCreated();
+        $this->travel(4)->seconds();
+        $this->say($this->siteA, $tok1, $convFaq, 'Are you a bot?')->assertCreated();
+        $this->travel(4)->seconds();
+        $this->say($this->siteA, $tok1, $convFaq, 'this is bullshit you are an idiot')->assertCreated();
+
+        // Also generate a Company B reply (must stay invisible to Company A)
+        \App\Models\Faq::create([
+            'property_id' => $this->siteB->id,
+            'question' => 'Secret B question?',
+            'answer' => 'Secret B answer.',
+            'is_active' => true,
+        ]);
+        $this->startChat($this->siteB, 'Secret B question?');
+
+        app('auth')->forgetGuards();
+        $all = $this->actingAs($this->ownerA, 'sanctum')->getJson('/api/v1/ai/answers')->assertOk()->json('data');
+        $sources = collect($all)->pluck('source')->all();
+        $this->assertContains('faq', $sources);
+        $this->assertContains('identity', $sources);
+        $this->assertContains('polite_boundary', $sources);
+        $this->assertContains('ai', $sources);
+        $this->assertStringNotContainsString('Secret B answer', json_encode($all));
+
+        // Filter by source
+        app('auth')->forgetGuards();
+        $filtered = $this->actingAs($this->ownerA, 'sanctum')->getJson('/api/v1/ai/answers?source=polite_boundary')->assertOk()->json('data');
+        $this->assertCount(1, $filtered);
+        $this->assertSame('polite_boundary', $filtered[0]['source']);
+
+        // Mark FAQ answer wrong & train correction via review + approve
+        $faqBotMsgId = collect($all)->firstWhere('source', 'faq')['message_id'];
+        app('auth')->forgetGuards();
+        $rev = $this->actingAs($this->ownerA, 'sanctum')->postJson("/api/v1/ai/answers/{$faqBotMsgId}/review", [
+            'is_incorrect' => true,
+            'correction' => 'Updated renewal fee for .org domains is Rs 1329 per year.',
+        ])->assertOk();
+        $reviewId = $rev->json('data.id');
+
+        app('auth')->forgetGuards();
+        $this->actingAs($this->ownerA, 'sanctum')->postJson("/api/v1/ai/reviews/{$reviewId}/approve")->assertOk();
+
+        // Filter only_incorrect
+        app('auth')->forgetGuards();
+        $wrongOnly = $this->actingAs($this->ownerA, 'sanctum')->getJson('/api/v1/ai/answers?only_incorrect=1')->assertOk()->json('data');
+        $this->assertCount(1, $wrongOnly);
+        $this->assertSame($faqBotMsgId, $wrongOnly[0]['message_id']);
+
+        // Owner-approved correction must rank #1 above the older FAQ
+        $hits = KnowledgeSearch::search($this->tenantA->id, $this->siteA->id, 'What is the custom renewal fee for .org domains?', 5);
+        $this->assertNotEmpty($hits);
+        $this->assertStringContainsString('Rs 1329 per year', $hits[0]['content']);
+    }
 }

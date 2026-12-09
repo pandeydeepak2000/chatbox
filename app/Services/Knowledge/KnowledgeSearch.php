@@ -32,7 +32,7 @@ class KnowledgeSearch
             ->where('d.status', 'approved')
             ->whereColumn('d.current_version_id', 'knowledge_chunks.version_id')
             ->where(fn ($q) => $q->whereNull('knowledge_chunks.property_id')->when($propertyId, fn ($w) => $w->orWhere('knowledge_chunks.property_id', $propertyId)))
-            ->select('knowledge_chunks.id', 'knowledge_chunks.content', 'knowledge_chunks.keywords', 'd.title');
+            ->select('knowledge_chunks.id', 'knowledge_chunks.content', 'knowledge_chunks.keywords', 'd.title', 'd.source_type');
 
         $like = (clone $base)->where(function ($q) use ($terms) {
             foreach (array_slice($terms, 0, 12) as $t) {
@@ -53,6 +53,9 @@ class KnowledgeSearch
         $results = [];
         foreach ($candidates as $c) {
             $score = self::score($terms, explode(' ', (string) $c->keywords), SearchText::terms((string) $c->title));
+            if ($c->source_type === 'correction') {
+                $score = round($score * 1.35, 4); // Owner-approved corrections always rank above older FAQs/pages
+            }
             if ($score >= self::MIN_RELEVANCE) {
                 $results[] = ['id' => 'k' . $c->id, 'title' => (string) $c->title, 'content' => (string) $c->content, 'score' => $score, 'type' => 'knowledge'];
             }

@@ -21,10 +21,12 @@ use Illuminate\Validation\ValidationException;
  */
 class AnswerReviewService
 {
-    /** Automated answer (source = ai) that belongs to this company, or 404-style failure. */
+    public const REVIEWABLE_SOURCES = ['ai', 'faq', 'clarify', 'ai_clarify', 'identity', 'polite_boundary', 'language_switch'];
+
+    /** Any reviewable bot answer that belongs to this company, or 404-style failure. */
     public static function answerFor(string $tenantId, string $messageId): Message
     {
-        $message = Message::where('id', $messageId)->where('sender_type', 'bot')->where('metadata->source', 'ai')
+        $message = Message::where('id', $messageId)->where('sender_type', 'bot')->whereIn('metadata->source', self::REVIEWABLE_SOURCES)
             ->whereHas('conversation.property', fn ($q) => $q->where('tenant_id', $tenantId))
             ->with('conversation')->first();
         abort_unless($message, 404, 'Answer not found.');
@@ -136,8 +138,15 @@ class AnswerReviewService
         $answered = (int) ($usage['answered'] ?? 0);
         $incorrect = (clone $reviews)->where('is_incorrect', true)->count();
 
+        $totalBotReplies = Message::where('sender_type', 'bot')
+            ->whereIn('metadata->source', self::REVIEWABLE_SOURCES)
+            ->whereHas('conversation.property', fn ($q) => $q->where('tenant_id', $tenantId))
+            ->where('created_at', '>=', now()->subDays(30))
+            ->count();
+
         return [
             'window_days' => 30,
+            'total_bot_replies' => $totalBotReplies,
             'reviewed' => (clone $reviews)->count(),
             'average_rating' => $rated->count() ? round((float) (clone $rated)->avg('rating'), 2) : null,
             'rating_breakdown' => (clone $rated)->selectRaw('rating, count(*) as c')->groupBy('rating')->orderBy('rating')->pluck('c', 'rating'),

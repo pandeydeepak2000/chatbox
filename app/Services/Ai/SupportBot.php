@@ -156,6 +156,21 @@ class SupportBot
             'hi' => 'जी बिल्कुल! आप अपना सवाल {language} में लिख सकते हैं, मैं उसी भाषा में जवाब देने की कोशिश करूँगा। आज मैं आपकी कैसे मदद कर सकता हूँ?',
             'hi-Latn' => 'Bilkul! Aap apna sawaal {language} mein likh sakte hain, main usi language mein reply karne ki koshish karunga. Aaj main aapki kaise madad kar sakta hoon?',
         ],
+        'polite_boundary' => [
+            'en' => "I understand you may be frustrated, and I'm here to help. Please keep our conversation respectful and let me know how I can assist you with {brand}'s services.",
+            'hi' => 'मैं समझ सकता हूँ कि आप परेशान हो सकते हैं, और मैं आपकी मदद करने के लिए यहाँ हूँ। कृपया सम्मानजनक भाषा में बात करें और बताएं कि मैं {brand} की सेवाओं में आपकी कैसे मदद कर सकता हूँ?',
+            'hi-Latn' => 'Main samajh sakta hoon ki aap pareshan ho sakte hain, aur main aapki madad karne ke liye yahan hoon. Please respectful language mein baat karein aur batayein ki main {brand} ki services mein aapki kaise madad kar sakta hoon?',
+        ],
+        'polite_boundary_firm' => [
+            'en' => "I truly want to help you, but I can only assist when the conversation stays respectful. Whenever you're ready to share your question about {brand}, I'll be glad to help.",
+            'hi' => 'मैं सच में आपकी मदद करना चाहता हूँ, लेकिन बातचीत सम्मानजनक रहने पर ही मैं सहायता कर पाऊँगा। जब भी आप {brand} से जुड़ा अपना सवाल साझा करना चाहें, मुझे मदद करके खुशी होगी।',
+            'hi-Latn' => 'Main sach mein aapki madad karna chahta hoon, lekin baat respectful rehne par hi main help kar paunga. Jab bhi aap {brand} se juda apna sawaal share karna chahein, mujhe madad karke khushi hogi.',
+        ],
+        'clarify_polite' => [
+            'en' => "I didn't quite catch that. Could you please let me know how I can help you with {brand}'s services?",
+            'hi' => 'मुझे आपकी बात ठीक से समझ नहीं आई। कृपया बताएं कि मैं {brand} की सेवाओं में आपकी कैसे मदद कर सकता हूँ?',
+            'hi-Latn' => 'Mujhe aapki baat theek se samajh nahi aayi. Please batayein ki main {brand} ki services mein aapki kaise madad kar sakta hoon?',
+        ],
     ];
 
     /**
@@ -220,6 +235,27 @@ class SupportBot
             return $said <= 1 ? null : self::botReply($conversation, self::t('hello_again', $lang), ['source' => 'small_talk']);
         }
 
+        // Profanity / abuse / rude messages: de-escalate calmly like professional support unless a concrete issue also needs handling.
+        if (self::isAbusiveOrRude($text)) {
+            $hasIssue = self::restrictedAction($text) !== null
+                || self::wantsHuman($text)
+                || ServiceScope::hasConcreteIssue($text);
+            if (! $hasIssue) {
+                $prior = Message::where('conversation_id', $conversation->id)
+                    ->where('sender_type', 'bot')
+                    ->where('metadata->source', 'polite_boundary')
+                    ->count();
+                $key = $prior >= 2 ? 'polite_boundary_firm' : 'polite_boundary';
+
+                return self::botReply($conversation, self::t($key, $lang, ['brand' => self::brand($conversation->property)]), ['source' => 'polite_boundary']);
+            }
+        }
+
+        // Pure gibberish / keyboard mashing / nonsense punctuation: ask politely instead of wasting AI or escalating.
+        if (self::isGibberishOrNonsense($text) && ! self::lastBotAskedQuestion($conversation)) {
+            return self::botReply($conversation, self::t('clarify_polite', $lang, ['brand' => self::brand($conversation->property)]), ['source' => 'clarify']);
+        }
+
         // A long back-and-forth with the assistant: the team takes it from here, so the customer is never stuck in a loop.
         if (self::reachedMessageLimit($conversation)) {
             $reply = self::transferSupportTeam($conversation, $message, $lang, 'message_limit', self::t('patience', $lang));
@@ -253,6 +289,11 @@ class SupportBot
             return self::transferSupportTeam($conversation, $message, $lang, 'restricted_action', $prefix, $restricted[0]);
         }
 
+        // Clearly off-topic questions ("bitcoin price today", "who is the prime minister", "cricket match") go to the team before FAQ scoring.
+        if (! self::isGreetingOnly($text) && ServiceScope::isOffTopic($text, $conversation->property)) {
+            return self::transferSupportTeam($conversation, $message, $lang, 'out_of_scope');
+        }
+
         $settings = AiSetting::forTenant($conversation->property->tenant_id);
         $block = false; // not checked yet (the check may record a budget alert, so it runs only when needed)
 
@@ -266,13 +307,6 @@ class SupportBot
             }
 
             return self::botReply($conversation, $faq->answer . self::t('faq_footer', $lang), ['source' => 'faq', 'faq_id' => $faq->id]);
-        }
-
-        // Something the assistant has no approved answer for and that is not about our services: the team takes it
-        // (live window, then a ticket). No AI call, and the customer is never brushed off.
-        if (! self::isGreetingOnly($text) && ServiceScope::isOffTopic($text, $conversation->property)
-            && ! KnowledgeSearch::search($conversation->property->tenant_id, $conversation->property_id, $text, 1)) {
-            return self::transferSupportTeam($conversation, $message, $lang, 'out_of_scope');
         }
 
         if ($block === false) {
@@ -477,6 +511,55 @@ class SupportBot
     public static function isAcknowledgement(string $text): bool
     {
         return (bool) preg_match('/^\s*(ok|okay|k|alright|got\s+it|cool|great|fine|accha|achha|theek\s+hai|thik\s+hai|samajh\s+gaya|hmm+)[\s!.,]*$/iu', $text);
+    }
+
+    /** Profanity, insults, or abusive language (EN, Roman Hinglish, Hindi Devanagari). */
+    public static function isAbusiveOrRude(string $text): bool
+    {
+        return (bool) preg_match(
+            '/\b(fuck\w*|f\*+k|shit\w*|bitch\w*|bastard\w*|asshole\w*|dickhead|dumbass|motherfuck\w*|bullshit|stupid|idiot|moron|useless|pathetic|trash|garbage|scam\w*|fraud\w*|cheat\w*|shut\s+up|go\s+to\s+hell|wtf|stfu|bloody\s+hell|worst\s+(service|company|hosting|support))\b'
+            . '|\b(madarchod\w*|maderchod\w*|bhenchod\w*|behenchod\w*|bhosd\w*|bsdk|chutiya\w*|chutiye|gandu\w*|gaandu\w*|harami\w*|haramkhor\w*|kamina\w*|kameena\w*|kamine|kutta|kutti|saala|saale|laund\w*|lund|randi|suar|gadha|pagal|bewakoof|ullu|ghatiya|bakwas|bakwaas|bekar|bekaar|chor\s+company|farzi|dhoka|dhokha|thug|mc|bc)\b/iu',
+            $text
+        ) || (bool) preg_match('/(मादरचोद|बहनचोद|भोसड़ी|चूतिया|गांडू|हरामी|कमीना|कमीने|बकवास|घटिया|बेकार|फर्जी|धोखा|बेवकूफ|पागल|कुत्ता)/u', $text);
+    }
+
+    /** Keyboard mashing, pure symbols, repeated characters, or pure filler laughter. */
+    public static function isGibberishOrNonsense(string $text): bool
+    {
+        $t = trim($text);
+        if ($t === '' || self::isHello($t) || self::smallTalk($t) !== null || self::isAcknowledgement($t)) {
+            return false;
+        }
+        if (ServiceScope::looksServiceRelated($t, null)) {
+            return false;
+        }
+        if (preg_match('/[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}|\b[a-z0-9-]+\.(com|in|net|org|io|co|xyz|shop|site|online)\b/i', $t)) {
+            return false;
+        }
+        if (! preg_match('/[\p{L}\p{N}]/u', $t)) {
+            return true; // pure punctuation / symbols / emojis
+        }
+        if (preg_match('/^\s*(?:(?:asdf\w*|qwer\w*|zxcv\w*|hjkl\w*|jkl\w*|fghj\w*|dfgh\w*|ha(?:ha)+|he(?:he)+|hi(?:hi)+|lol+|lmao+|rofl+|blah|hmm+|zzz+)\s*)+[\s!?.]*$/iu', $t)) {
+            return true;
+        }
+        if (preg_match('/^(.)\1{4,}$/u', preg_replace('/\s+/u', '', $t) ?? $t)) {
+            return true;
+        }
+        $words = preg_split('/\s+/u', $t, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        if (count($words) <= 2) {
+            $allConsonantMash = true;
+            foreach ($words as $w) {
+                if (! preg_match('/^[bcdfghjklmnpqrstvwxz]{5,}$/i', $w)) {
+                    $allConsonantMash = false;
+                    break;
+                }
+            }
+            if ($allConsonantMash) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** True when the assistant's last message was a clarifying question (so a bare "ok" is an answer, not small talk). */

@@ -595,4 +595,67 @@ class ChatReplyQualityTest extends TestCase
         $this->assertSame('sk-company-a-key', $freshA->api_key);
         $this->assertTrue((bool) ($this->tenantA->fresh()->settings['natural_ai_replies'] ?? false));
     }
+
+    public function test_abusive_gali_and_gibberish_messages_are_handled_politely_like_professional_support(): void
+    {
+        // Pure English / Hinglish / Hindi gali -> polite respectful de-escalation in customer language, 0 escalations
+        [$t1, $c1] = $this->startChat($this->salute, 'this is bullshit you are an idiot');
+        $m1 = Message::where('conversation_id', $c1)->where('sender_type', 'bot')->orderByDesc('seq')->first();
+        $this->assertSame('polite_boundary', $m1->metadata['source'] ?? null);
+        $this->assertSame('en', Conversation::find($c1)->language);
+        $this->assertStringContainsString('SaluteHost', (string) $m1->content);
+
+        // 2nd and 3rd repeated abuse in same chat -> firm polite boundary
+        $this->travel(4)->seconds();
+        $this->say($this->salute, $t1, $c1, 'you are useless scammer')->assertCreated();
+        $this->travel(4)->seconds();
+        $r3 = $this->say($this->salute, $t1, $c1, 'shut up pathetic fool')->assertCreated();
+        $this->assertSame('polite_boundary', $r3->json('bot_reply.metadata.source'));
+        $this->assertStringContainsString('only assist when the conversation stays respectful', (string) $r3->json('bot_reply.content'));
+
+        $this->withServerVariables(['REMOTE_ADDR' => '198.51.110.2']);
+        [, $c2] = $this->startChat($this->salute, 'bakwas service hai chutiya');
+        $m2 = Message::where('conversation_id', $c2)->where('sender_type', 'bot')->orderByDesc('seq')->first();
+        $this->assertSame('polite_boundary', $m2->metadata['source'] ?? null);
+        $this->assertSame('hi-Latn', Conversation::find($c2)->language);
+
+        $this->withServerVariables(['REMOTE_ADDR' => '198.51.110.3']);
+        [, $c3] = $this->startChat($this->salute, 'बकवास और घटिया सर्विस है');
+        $m3 = Message::where('conversation_id', $c3)->where('sender_type', 'bot')->orderByDesc('seq')->first();
+        $this->assertSame('polite_boundary', $m3->metadata['source'] ?? null);
+        $this->assertSame('hi', Conversation::find($c3)->language);
+
+        // Pure gibberish -> polite clarification, zero escalations
+        foreach (['asdfghjkl', '??????', 'hahaha lol'] as $i => $g) {
+            $this->withServerVariables(['REMOTE_ADDR' => '198.51.111.' . ($i + 1)]);
+            [, $cg] = $this->startChat($this->salute, $g);
+            $mg = Message::where('conversation_id', $cg)->where('sender_type', 'bot')->orderByDesc('seq')->first();
+            $this->assertSame('clarify', $mg->metadata['source'] ?? null, "Gibberish case: {$g}");
+            $this->assertStringContainsString('SaluteHost', (string) $mg->content);
+        }
+
+        $this->assertSame(0, \App\Models\Escalation::count());
+        $this->assertSame(0, \App\Models\Ticket::count());
+
+        // Frustrated customer with a real service issue gets actual help / escalation, NOT dismissed as pure troll
+        $this->withServerVariables(['REMOTE_ADDR' => '198.51.112.1']);
+        [, $cIssue] = $this->startChat($this->salute, 'bc mera website down hai');
+        $mIssue = Message::where('conversation_id', $cIssue)->where('sender_type', 'bot')->orderByDesc('seq')->first();
+        $this->assertNotSame('polite_boundary', $mIssue->metadata['source'] ?? null);
+
+        $this->withServerVariables(['REMOTE_ADDR' => '198.51.112.2']);
+        [, $cRefund] = $this->startChat($this->salute, 'fraud company refund do');
+        $mRefund = Message::where('conversation_id', $cRefund)->where('sender_type', 'bot')->orderByDesc('seq')->first();
+        $this->assertContains($mRefund->metadata['source'] ?? null, ['handover', 'ticket']);
+    }
+
+    public function test_train_suite_command_passes_strict_training_battery_without_polluting_database(): void
+    {
+        $exit = \Illuminate\Support\Facades\Artisan::call('chatbox:train-suite', ['property' => $this->salute->id]);
+        $this->assertSame(0, $exit, \Illuminate\Support\Facades\Artisan::output());
+
+        $this->assertSame(0, Conversation::count());
+        $this->assertSame(0, \App\Models\Ticket::count());
+        $this->assertSame(0, Message::count());
+    }
 }

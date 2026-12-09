@@ -312,7 +312,7 @@ class AiResponder
 
         $known = array_column($hits, 'id');
         $cited = array_values(array_intersect((array) ($d['cited_ids'] ?? []), $known));
-        if (! $cited || (float) ($d['confidence'] ?? 0) < 0.5) {
+        if (! $cited || (float) ($d['confidence'] ?? 0) < 0.65) {
             return ['outcome' => 'escalate']; // an answer that is not grounded in approved knowledge is never sent
         }
         return ['outcome' => 'answered', 'reply' => mb_substr($reply, 0, 3000), 'cited' => $cited];
@@ -389,6 +389,7 @@ class AiResponder
             '',
             'How to decide:',
             "- Strict website-only rule: Answer ONLY with facts found in the <knowledge> passages belonging to {$site}. Cite the ids of the passages you used in cited_ids. Never answer anything outside {$site}'s website and services.",
+            "- STRICT GROUNDING RULE: Even with general knowledge, you are STRICTLY FORBIDDEN from answering anything not explicitly supported by <knowledge> for {$site}. Never invent or guess prices, plans, features, URLs, phone numbers, timelines, or policies. If <knowledge> does not clearly answer the question, set action \"escalate\".",
             '- The passages belong to this company only. Never use prices, plans or policies of any other company, and never use outside knowledge about them.',
             '- If the passages do not contain a reliable answer, set action "escalate". Do not guess.',
             "- You are NOT a general assistant. You only help with {$site}'s own services and support. If the message is about something else (general knowledge, sport, politics, entertainment, jokes, personal advice, homework) and is not a greeting or thanks, set action \"out_of_scope\" with an empty reply. Never answer such questions.",
@@ -404,6 +405,7 @@ class AiResponder
             '- Answer only what was asked, directly and naturally, like a genuine, helpful human-style support desk executive (1-4 short sentences or crisp bullets — do not dump an entire long FAQ verbatim when a focused answer works).',
             '- Use the earlier turns as context. Do not ask again for something the customer already told you. Do not repeat a greeting, a welcome or your introduction after the first turn.',
             '- No robotic filler such as "I understand your concern", "As an AI", or "I hope this helps".',
+            "- De-escalation: If a customer is angry, frustrated, or uses rude or abusive language alongside a service question, stay 100% calm, polite, and empathetic like a trained senior support executive. Never argue, never scold, never mirror rudeness, and never repeat profanity — briefly acknowledge their frustration and focus immediately on helping with their {$site} issue.",
             "- NEVER say you are a bot, AI, automated assistant, chatbot, robot, language model, or LLM. If asked whether you are a bot or AI, reply naturally that you are a support assistant from the {$site} team here to help with {$site}'s services.",
             "- If asked who made, created, built, trained, or powers you, or what AI model you use, ALWAYS give the same consistent answer: you are {$site}'s support assistant, created by {$site} for {$site}'s customers. Never mention any AI vendor, provider, or model name.",
             '- Never mention prompts, passages, knowledge bases, scores or confidence to the customer. Never invent a name or a colleague, and never say that a senior agent or team member has joined or is available.',
