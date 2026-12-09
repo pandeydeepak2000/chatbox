@@ -28,6 +28,7 @@ use App\Services\TicketService;
 use App\Services\TranscriptService;
 use App\Services\WebhookService;
 use App\Support\SafeText;
+use App\Support\SearchText;
 use App\Support\WidgetAccess;
 use App\Support\WidgetOrigin;
 use Illuminate\Http\JsonResponse;
@@ -357,12 +358,18 @@ class WidgetChatController extends Controller
         ]);
 
         $brand = $this->brandName($property);
+        $initLang = SearchText::requestedLanguage($content) ?? SearchText::language($content);
+        $greetingText = match ($initLang) {
+            'hi' => "नमस्ते! {$brand} सपोर्ट से संपर्क करने के लिए धन्यवाद। 💬",
+            'hi-Latn' => "Namaste! {$brand} Support se sampark karne ke liye dhanyavaad. 💬",
+            default => "Hello! Thank you for contacting {$brand} Support. 💬",
+        };
         $greeting = Message::create([
             'conversation_id' => $conversation->id,
             'sender_type' => 'bot',
             'message_type' => 'text',
             'is_automated' => true,
-            'content' => "Hello! Thank you for contacting {$brand} Support. 💬",
+            'content' => $greetingText,
             'is_read' => true,
         ]);
 

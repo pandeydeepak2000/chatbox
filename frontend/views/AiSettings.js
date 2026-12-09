@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { api, fmt } from '@/lib/api';
-import { AlertTriangle, Bot, CheckCircle2, DollarSign, Gauge, KeyRound, Plug, Plus, Save, Search, Trash2, Wallet, XCircle } from 'lucide-react';
+import { AlertTriangle, Bot, CheckCircle2, DollarSign, Gauge, KeyRound, Plug, Plus, RefreshCw, Save, Search, Trash2, Wallet, XCircle } from 'lucide-react';
 import { Badge, Button, CardHead, ErrorBox, Field, Loading, Modal, PageHead, Select, Stat, Toggle, useAction, useApi } from '@/components/ui';
 
 /** Why AI replies are not running right now (set by the server, never guessed here). */
@@ -34,16 +34,28 @@ const Chip = ({ map, value }) => { const [tone, label] = map[value] || ['gray', 
 export default function AiSettings() {
   const s = useApi('/ai/settings');
   const pv = useApi('/ai/providers');
+  const props = useApi('/properties');
   const usage = useApi('/ai/usage', { poll: 60000 });
   const [form, setForm] = useState(null);
   const [sel, setSel] = useState(null);          // provider slug being configured
   const [keyInput, setKeyInput] = useState('');
+  const [trainPropId, setTrainPropId] = useState('');
+  const [crawlOnTrain, setCrawlOnTrain] = useState(false);
   const [modal, setModal] = useState(null);      // 'model' | 'custom' | { edit: model }
   const [run, busy] = useAction();
   const d = s.data?.data;
   const pd = pv.data?.data;
+  const sites = props.data?.data || [];
 
-  if (d && !form) setForm({ ...d.settings, ...d.budget, instructions: d.settings.instructions || '', service_scope: d.settings.service_scope || '' });
+  if (d && !form) {
+    setForm({
+      ...d.settings,
+      ...d.budget,
+      instructions: d.settings.instructions || '',
+      service_scope: d.settings.service_scope || '',
+      natural_ai_replies: d.settings.natural_ai_replies_configured ? !!d.settings.natural_ai_replies : true,
+    });
+  }
   if (s.error) return <ErrorBox error={s.error} onRetry={s.reload} />;
   if (pv.error) return <ErrorBox error={pv.error} onRetry={pv.reload} />;
   if (!d || !form || !pd) return <Loading />;
@@ -67,10 +79,25 @@ export default function AiSettings() {
     await api('/ai/settings', { method: 'POST', body: {
       enabled: form.enabled, provider: d.settings.provider, model: d.settings.model, base_url: d.settings.base_url || null, effort: form.effort,
       max_output_tokens: form.max_output_tokens, instructions: form.instructions, service_scope: form.service_scope,
+      natural_ai_replies: !!form.natural_ai_replies,
       monthly_cap_usd: form.monthly_cap_usd, daily_cap_usd: form.daily_cap_usd, per_visitor_daily_messages: form.per_visitor_daily_messages, alert_threshold_pct: form.alert_threshold_pct,
     } });
     setForm(null);
   }, 'AI settings saved');
+
+  const targetPropId = trainPropId || (sites[0]?.id || '');
+  const trainBot = () => act(async () => {
+    const r = await post('/ai/train-bot', { property_id: targetPropId || undefined, crawl: crawlOnTrain });
+    const updated = r?.data?.settings;
+    if (updated) {
+      setForm((prev) => ({
+        ...prev,
+        service_scope: updated.service_scope || '',
+        instructions: updated.instructions || '',
+        natural_ai_replies: updated.natural_ai_replies_configured ? !!updated.natural_ai_replies : true,
+      }));
+    }
+  }, 'Bot trained from website & FAQs');
 
   const providerOptions = [
     ...providers.filter((p) => p.type !== 'custom').map((p) => ({ value: p.slug, label: `${p.label} — ${p.subtitle}` })),
@@ -102,6 +129,8 @@ export default function AiSettings() {
           <CardHead icon={Bot} title="Assistant" />
           <Toggle checked={form.enabled} onChange={set('enabled')} label="Answer customers with AI (approved knowledge only)" />
           <p className="muted small">A successful connection or test never switches this on. Turn it on yourself, then press Save settings.</p>
+          <Toggle checked={!!form.natural_ai_replies} onChange={set('natural_ai_replies')} label="Human-like AI replies for FAQs too (recommended)" />
+          <p className="muted small">Uses your full FAQ memory so every reply sounds natural and tailored in the customer's language. Turn off for instant direct FAQ text.</p>
 
           <Field label="Provider">
             <Select value={current.slug} onChange={(v) => { setSel(v); setKeyInput(''); }} options={providerOptions} aria-label="Provider" />
@@ -135,7 +164,18 @@ export default function AiSettings() {
             {current.api_key_set && <Button size="sm" disabled={busy} onClick={() => { if (window.confirm(`Remove the saved key for ${current.label}? AI replies using it will stop.`)) act(() => api(`/ai/providers/${current.slug}`, { method: 'DELETE' }), 'Removed'); }}><Trash2 size={14} />Remove key / provider</Button>}
           </div></>}
 
-          <Field label="Services we support" hint="One per line. The assistant answers about these (and your approved knowledge) only; anything unrelated is politely redirected without a ticket.">
+          <div className="field">
+            <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+              <span><strong>Dedicated Website Bot Trainer</strong></span>
+              <Button size="sm" disabled={busy} onClick={trainBot}><RefreshCw size={14} />Train bot from website & FAQs</Button>
+            </div>
+            {sites.length > 1 && (
+              <Select value={targetPropId} onChange={setTrainPropId} options={sites.map((sItem) => ({ value: sItem.id, label: sItem.site_name }))} aria-label="Website to train" />
+            )}
+            <Toggle checked={crawlOnTrain} onChange={setCrawlOnTrain} label="Also scan website pages before training" />
+          </div>
+
+          <Field label="Services we support" hint="One per line. Strict website-only rule: the assistant answers ONLY about your website's services and approved knowledge; anything outside is handled without general-trivia answers.">
             <textarea className="input" rows={4} value={form.service_scope} placeholder={'Shared hosting\nDomain registration\nVPS\nSSL certificates'} onChange={(e) => set('service_scope')(e.target.value)} aria-label="Services we support" />
           </Field>
           <Field label="Guidance for the assistant" hint="Tone of voice, approved policies and anything it must never promise. Customers cannot override these rules.">

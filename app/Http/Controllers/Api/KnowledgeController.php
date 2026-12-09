@@ -10,15 +10,19 @@ use App\Models\AiUsageLog;
 use App\Models\KnowledgeDocument;
 use App\Models\KnowledgeVersion;
 use App\Models\Property;
+use App\Models\Tenant;
 use App\Models\User;
 use App\Services\Ai\AiBudgetService;
+use App\Services\Ai\BotTrainerService;
 use App\Services\Audit;
 use App\Services\Knowledge\KnowledgeSearch;
 use App\Services\Knowledge\KnowledgeService;
 use App\Support\OutboundUrlGuard;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
 
 /**
@@ -152,9 +156,13 @@ class KnowledgeController extends Controller
         $tenantId = $this->adminTenant($request);
         $settings = AiSetting::forTenant($tenantId);
         $budget = AiBudget::forTenant($tenantId);
+        $tenantSettings = Tenant::find($tenantId)?->settings ?? [];
 
         return response()->json(['success' => true, 'data' => [
-            'settings' => $settings->toSafeArray(),
+            'settings' => array_merge($settings->toSafeArray(), [
+                'natural_ai_replies' => (bool) ($tenantSettings['natural_ai_replies'] ?? false),
+                'natural_ai_replies_configured' => array_key_exists('natural_ai_replies', $tenantSettings),
+            ]),
             'budget' => $budget->only(['monthly_cap_usd', 'daily_cap_usd', 'per_visitor_daily_messages', 'alert_threshold_pct']),
             'providers' => collect(AiSetting::PROVIDERS)->map(fn ($l, $k) => ['value' => $k, 'label' => $l, 'base_url' => AiSetting::PRESET_BASE_URLS[$k] ?? null])->values(),
             'provider_options' => \App\Services\Ai\AiProviderCatalog::options(),
@@ -178,6 +186,7 @@ class KnowledgeController extends Controller
             'max_output_tokens' => ['nullable', 'integer', 'min:256', 'max:8000'],
             'instructions' => ['nullable', 'string', 'max:8000'],
             'service_scope' => ['nullable', 'string', 'max:4000'],
+            'natural_ai_replies' => ['nullable', 'boolean'],
             'monthly_cap_usd' => ['required', 'numeric', 'min:0', 'max:100000'],
             'daily_cap_usd' => ['required', 'numeric', 'min:0', 'max:10000'],
             'per_visitor_daily_messages' => ['required', 'integer', 'min:0', 'max:1000'],
@@ -212,6 +221,15 @@ class KnowledgeController extends Controller
         $settings->save();
         \App\Services\Ai\AiProviderService::syncFromLegacy($settings);
 
+        if (array_key_exists('natural_ai_replies', $v) && $v['natural_ai_replies'] !== null) {
+            $tenant = Tenant::find($tenantId);
+            if ($tenant) {
+                $tSettings = $tenant->settings ?? [];
+                $tSettings['natural_ai_replies'] = (bool) $v['natural_ai_replies'];
+                $tenant->forceFill(['settings' => $tSettings])->save();
+            }
+        }
+
         AiBudget::forTenant($tenantId)->update([
             'monthly_cap_usd' => $v['monthly_cap_usd'],
             'daily_cap_usd' => $v['daily_cap_usd'],
@@ -221,6 +239,49 @@ class KnowledgeController extends Controller
         Audit::record('ai.settings_updated', $settings, ['provider' => $v['provider'], 'model' => $v['model'], 'enabled' => $v['enabled'], 'key_changed' => ! empty($v['api_key'])]);
 
         return $this->aiSettings($request);
+    }
+
+    public function trainBot(Request $request): JsonResponse
+    {
+        $tenantId = $this->adminTenant($request);
+        $v = $request->validate([
+            'property_id' => ['nullable', 'string', 'max:64'],
+            'crawl' => ['nullable', 'boolean'],
+            'force_instructions' => ['nullable', 'boolean'],
+        ]);
+
+        $property = ! empty($v['property_id'])
+            ? Property::where('tenant_id', $tenantId)->whereKey($v['property_id'])->firstOrFail()
+            : (Property::where('tenant_id', $tenantId)->where('is_active', true)->orderBy('created_at')->first()
+                ?? Property::where('tenant_id', $tenantId)->orderBy('created_at')->firstOrFail());
+
+        abort_unless($request->user()->canAccessProperty($property), 403);
+
+        if (! empty($v['crawl']) && ! empty($property->site_url)) {
+            try {
+                Artisan::call('chatbox:crawl-site', ['property' => $property->id]);
+            } catch (\Throwable $e) {
+                Log::warning('Train bot crawl failed: ' . $e->getMessage(), ['property' => $property->id]);
+            }
+        }
+
+        $summary = BotTrainerService::trainProperty($property, (bool) ($v['force_instructions'] ?? false));
+        Audit::record('ai.bot_trained', $property, $summary);
+
+        $ai = AiSetting::forTenant($tenantId)->fresh();
+        $tenantSettings = Tenant::find($tenantId)?->settings ?? [];
+
+        return response()->json([
+            'success' => true,
+            'message' => "Support assistant trained for {$summary['brand']} ({$summary['faqs_count']} FAQs, {$summary['knowledge_docs_count']} knowledge docs).",
+            'data' => [
+                'summary' => $summary,
+                'settings' => array_merge($ai->toSafeArray(), [
+                    'natural_ai_replies' => (bool) ($tenantSettings['natural_ai_replies'] ?? false),
+                    'natural_ai_replies_configured' => array_key_exists('natural_ai_replies', $tenantSettings),
+                ]),
+            ],
+        ]);
     }
 
     public function aiUsage(Request $request): JsonResponse

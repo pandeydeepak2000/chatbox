@@ -301,4 +301,298 @@ class ChatReplyQualityTest extends TestCase
         $this->assertSame('faq', $last->metadata['source'] ?? null);
         $this->assertStringContainsString('Hermes AI Agent VPS', $last->content);
     }
+
+    public function test_screenshot_regression_hello_and_talk_in_english_after_hinglish_ticket(): void
+    {
+        [$token, $convId] = $this->startChat($this->salute, 'discount chahiye talk to agent');
+        $this->runOutEscalationWindow();
+        $this->assertSame(1, \App\Models\Ticket::count());
+        $this->assertSame('hi-Latn', Conversation::find($convId)->language);
+
+        $helloReply = $this->say($this->salute, $token, $convId, 'Hello')->assertCreated();
+        $this->assertSame('en', Conversation::find($convId)->language);
+        $this->assertStringContainsString('Hello! How can I help you', (string) $helloReply->json('bot_reply.content'));
+        $this->assertStringNotContainsString('Namaste!', (string) $helloReply->json('bot_reply.content'));
+
+        $switchReply = $this->say($this->salute, $token, $convId, 'talk in english')->assertCreated();
+        $this->assertSame('en', Conversation::find($convId)->language);
+        $this->assertSame('language_switch', $switchReply->json('bot_reply.metadata.source'));
+        $this->assertStringContainsString('English', (string) $switchReply->json('bot_reply.content'));
+        $this->assertStringNotContainsString('already with our team as ticket', (string) $switchReply->json('bot_reply.content'));
+        $this->assertSame(1, \App\Models\Ticket::count());
+    }
+
+    public function test_language_switching_in_english_hindi_hinglish_and_other_languages(): void
+    {
+        [$token, $convId] = $this->startChat($this->salute, 'hello');
+
+        $r = $this->say($this->salute, $token, $convId, 'hindi mein baat karo')->assertCreated();
+        $this->assertSame('hi', Conversation::find($convId)->language);
+        $this->assertSame('language_switch', $r->json('bot_reply.metadata.source'));
+
+        $r = $this->say($this->salute, $token, $convId, 'hinglish me bolo')->assertCreated();
+        $this->assertSame('hi-Latn', Conversation::find($convId)->language);
+        $this->assertSame('language_switch', $r->json('bot_reply.metadata.source'));
+
+        $r = $this->say($this->salute, $token, $convId, 'english please')->assertCreated();
+        $this->assertSame('en', Conversation::find($convId)->language);
+        $this->assertSame('language_switch', $r->json('bot_reply.metadata.source'));
+
+        $r = $this->say($this->salute, $token, $convId, 'talk in marathi')->assertCreated();
+        $this->assertSame('language_switch', $r->json('bot_reply.metadata.source'));
+        $this->assertStringContainsString('Marathi', (string) $r->json('bot_reply.content'));
+
+        $this->assertSame(0, \App\Models\Escalation::count());
+        $this->assertSame(0, \App\Models\Ticket::count());
+
+        $this->travel(4)->seconds();
+        $combined = $this->say($this->salute, $token, $convId, 'hindi me domain price batao')->assertCreated();
+        $this->assertSame('hi', Conversation::find($convId)->language);
+        $this->assertNotSame('language_switch', $combined->json('bot_reply.metadata.source'));
+        $this->assertSame('faq', $combined->json('bot_reply.metadata.source'));
+        $this->assertStringContainsString('.com', (string) $combined->json('bot_reply.content'));
+    }
+
+    public function test_translate_previous_answer_uses_ai_with_prior_knowledge_when_ai_enabled(): void
+    {
+        $fake = $this->enableAi($this->salute->tenant);
+        $fake->respond([
+            'action' => 'answer',
+            'reply' => 'सैल्यूटहोस्ट के शेयर और क्लाउड होस्टिंग प्लान ₹39/माह से शुरू होते हैं।',
+            'language' => 'hi',
+            'confidence' => 0.92,
+            'cited_ids' => ['x'],
+            'ticket_summary' => ['issue' => '', 'affected_service' => '', 'steps_tried' => '', 'results' => '', 'unresolved' => ''],
+        ]);
+        $fake->during = function () use ($fake) {
+            $lastMsg = end($fake->calls)['messages'][count(end($fake->calls)['messages']) - 1]['content'];
+            preg_match('/<passage id="([^"]+)"/', $lastMsg, $m);
+            $fake->queue[0] = new LlmResult(array_merge($fake->queue[0]->data, ['cited_ids' => [$m[1] ?? 'none']]), 1100, 140, 0, 'end_turn', null, 'gemini-2.5-flash');
+        };
+
+        [$token, $convId] = $this->startChat($this->salute, 'web hosting plans');
+        $this->assertCount(0, $fake->calls);
+
+        $this->travel(4)->seconds();
+        $this->say($this->salute, $token, $convId, 'explain that in hindi')->assertCreated();
+
+        $this->assertCount(1, $fake->calls);
+        $promptContent = end($fake->calls)['messages'][count(end($fake->calls)['messages']) - 1]['content'];
+        $this->assertStringContainsString('<conversation_language>hi</conversation_language>', $promptContent);
+        $this->assertStringContainsString('₹99/month', $promptContent);
+
+        $last = Message::where('conversation_id', $convId)->where('sender_type', 'bot')->orderByDesc('seq')->first();
+        $this->assertSame('ai', $last->metadata['source'] ?? null);
+        $this->assertStringContainsString('₹39/माह', (string) $last->content);
+    }
+
+    public function test_salutehost_setup_bot_command_configures_scope_instructions_and_preserves_api_key(): void
+    {
+        $ai = \App\Models\AiSetting::forTenant($this->salute->tenant_id);
+        $ai->forceFill([
+            'enabled' => true,
+            'provider' => 'gemini',
+            'model' => 'gemini-2.5-flash',
+            'api_key' => 'sk-secret-salutehost-123',
+        ])->save();
+
+        $otherAi = \App\Models\AiSetting::forTenant($this->tenantA->id);
+
+        $this->artisan('salutehost:setup-bot')->assertSuccessful();
+
+        $fresh = $ai->fresh();
+        $this->assertTrue($fresh->enabled);
+        $this->assertSame('gemini', $fresh->provider);
+        $this->assertSame('gemini-2.5-flash', $fresh->model);
+        $this->assertSame('sk-secret-salutehost-123', $fresh->api_key);
+        $this->assertNotEmpty(trim((string) $fresh->service_scope));
+        $this->assertNotEmpty(trim((string) $fresh->instructions));
+        $this->assertGreaterThanOrEqual(35, Faq::where('property_id', $this->salute->id)->where('is_active', true)->count());
+
+        $otherFresh = $otherAi->fresh();
+        $this->assertNull($otherFresh->service_scope);
+        $this->assertNull($otherFresh->instructions);
+    }
+
+    public function test_identity_and_creator_questions_consistently_name_the_company_and_never_say_bot_or_ai(): void
+    {
+        $questions = [
+            'Are you a bot?',
+            'tum bot ho kya',
+            'who made you?',
+            'tumhe kisne banaya?',
+            'are you chatgpt?',
+            'who created you?',
+        ];
+
+        $saluteCreatorReplies = [];
+        foreach ($questions as $i => $q) {
+            $this->travel(4)->seconds();
+            $this->withServerVariables(['REMOTE_ADDR' => '198.51.101.' . (10 + $i)]);
+            [, $convId] = $this->startChat($this->salute, $q);
+            $bot = Message::where('conversation_id', $convId)->where('sender_type', 'bot')->orderByDesc('seq')->first();
+            $content = (string) $bot->content;
+
+            $this->assertSame('identity', $bot->metadata['source'] ?? null, "Question: {$q}");
+            $this->assertStringContainsString('SaluteHost', $content, "Must name SaluteHost for: {$q}");
+            foreach (['bot', 'automated', 'chatgpt', 'openai', 'gemini', 'claude', 'human'] as $forbidden) {
+                $this->assertStringNotContainsStringIgnoringCase($forbidden, $content, "Forbidden word '{$forbidden}' in reply to: {$q}");
+            }
+            if (in_array($q, ['who made you?', 'who created you?'], true)) {
+                $saluteCreatorReplies[] = $content;
+            }
+
+            // Company B isolation: AmbitionHost identifies as AmbitionHost, never SaluteHost.
+            $this->withServerVariables(['REMOTE_ADDR' => '198.51.102.' . (10 + $i)]);
+            [, $convA] = $this->startChat($this->siteA, $q);
+            $botA = Message::where('conversation_id', $convA)->where('sender_type', 'bot')->orderByDesc('seq')->first();
+            $this->assertStringContainsString('AmbitionHost', (string) $botA->content);
+            $this->assertStringNotContainsString('SaluteHost', (string) $botA->content);
+        }
+
+        $this->assertCount(2, $saluteCreatorReplies);
+        $this->assertSame($saluteCreatorReplies[0], $saluteCreatorReplies[1], 'Repeated creator questions must return consistent reply.');
+        $this->assertSame(0, \App\Models\Escalation::count());
+        $this->assertSame(0, \App\Models\Ticket::count());
+
+        // Custom assistant name per website ("Riya") is reflected in identity answers.
+        $this->salute->forceFill(['widget_config' => array_merge($this->salute->widget_config ?? [], ['assistant_name' => 'Riya'])])->save();
+        \Illuminate\Support\Facades\Cache::forget('prop_pub_' . $this->salute->public_key);
+        $this->withServerVariables(['REMOTE_ADDR' => '198.51.103.50']);
+        [, $convCustom] = $this->startChat($this->salute, 'who made you?');
+        $botCustom = Message::where('conversation_id', $convCustom)->where('sender_type', 'bot')->orderByDesc('seq')->first();
+        $this->assertStringContainsString('Riya', (string) $botCustom->content);
+        $this->assertStringContainsString('SaluteHost', (string) $botCustom->content);
+    }
+
+    public function test_natural_ai_mode_answers_faqs_conversationally_with_full_faq_memory(): void
+    {
+        Faq::create([
+            'property_id' => $this->siteB->id,
+            'category' => 'Secret',
+            'question' => 'OtherCo Secret Plan',
+            'answer' => 'SecretCo exclusive Rs 9999.',
+            'is_active' => true,
+        ]);
+
+        $tenant = $this->salute->tenant;
+        $settings = $tenant->settings ?? [];
+        $settings['natural_ai_replies'] = true;
+        $tenant->forceFill(['settings' => $settings])->save();
+
+        $fake = $this->enableAi($tenant);
+        $fake->respond([
+            'action' => 'answer',
+            'reply' => 'A .in domain costs ₹499 for the first year and ₹1,099/year on renewal at SaluteHost.',
+            'language' => 'en',
+            'confidence' => 0.95,
+            'cited_ids' => ['x'],
+            'ticket_summary' => ['issue' => '', 'affected_service' => '', 'steps_tried' => '', 'results' => '', 'unresolved' => ''],
+        ]);
+        $fake->during = function () use ($fake) {
+            $lastMsg = end($fake->calls)['messages'][count(end($fake->calls)['messages']) - 1]['content'];
+            preg_match('/<passage id="([^"]+)"/', $lastMsg, $m);
+            $fake->queue[0] = new LlmResult(array_merge($fake->queue[0]->data, ['cited_ids' => [$m[1] ?? 'none']]), 1400, 120, 0, 'end_turn', null, 'gpt-4o-mini');
+        };
+
+        [, $convId] = $this->startChat($this->salute, 'how much is .in domain?');
+
+        $this->assertCount(1, $fake->calls, 'Natural AI mode uses the LLM even for FAQ questions.');
+        $userPrompt = end($fake->calls)['messages'][count(end($fake->calls)['messages']) - 1]['content'];
+        $this->assertStringContainsString('₹499', $userPrompt, 'Target .in domain FAQ must be in knowledge memory.');
+        $this->assertStringContainsString('+91 76888 55600', $userPrompt, 'Full SaluteHost FAQ memory is loaded into context.');
+        $this->assertStringNotContainsString('OtherCo Secret Plan', $userPrompt, 'Another company FAQ must never leak.');
+        $this->assertStringNotContainsString('9999', $userPrompt);
+
+        $last = Message::where('conversation_id', $convId)->where('sender_type', 'bot')->orderByDesc('seq')->first();
+        $this->assertSame('ai', $last->metadata['source'] ?? null);
+        $this->assertStringContainsString('₹499', (string) $last->content);
+    }
+
+    public function test_ai_identity_leak_guard_blocks_self_referential_ai_claims_but_allows_hermes_product_mentions(): void
+    {
+        [$token, $convId] = $this->startChat($this->salute, 'hermes api keys');
+        $conversation = Conversation::with('property')->find($convId);
+        $sum = ['issue' => '', 'affected_service' => '', 'steps_tried' => '', 'results' => '', 'unresolved' => ''];
+        $hits = [[
+            'id' => 'f1',
+            'title' => 'Hermes AI VPS LLM keys',
+            'content' => 'Hermes Agent supports OpenAI, Claude, and Gemini API keys.',
+            'score' => 1.0,
+            'type' => 'faq',
+        ]];
+        $responder = new \App\Services\Ai\AiResponder();
+
+        $allowed = $responder->decide(new LlmResult([
+            'action' => 'answer',
+            'reply' => 'Hermes VPS supports OpenAI, Claude, and Gemini API keys out of the box.',
+            'language' => 'en',
+            'confidence' => 0.92,
+            'cited_ids' => ['f1'],
+            'ticket_summary' => $sum,
+        ], 100, 20), $hits, $conversation);
+        $this->assertSame('answered', $allowed['outcome']);
+
+        foreach ([
+            'As an AI built by Google, I can help you with your hosting.',
+            'I am Gemini, a large language model.',
+            'I am ChatGPT and I cannot access your server.',
+        ] as $leaky) {
+            $blocked = $responder->decide(new LlmResult([
+                'action' => 'answer',
+                'reply' => $leaky,
+                'language' => 'en',
+                'confidence' => 0.92,
+                'cited_ids' => ['f1'],
+                'ticket_summary' => $sum,
+            ], 100, 20), $hits, $conversation);
+            $this->assertSame('escalate', $blocked['outcome'], "Should block leaky reply: {$leaky}");
+        }
+    }
+
+    public function test_chatbox_train_bot_command_and_api_train_each_company_website_independently(): void
+    {
+        Faq::create([
+            'property_id' => $this->siteA->id,
+            'category' => 'Alpha Plans',
+            'question' => 'What are Alpha hosting plans?',
+            'answer' => 'Alpha plans start at Rs 199.',
+            'is_active' => true,
+        ]);
+        Faq::create([
+            'property_id' => $this->siteB->id,
+            'category' => 'Beta Cloud',
+            'question' => 'What are Beta cloud packages?',
+            'answer' => 'Beta starts at Rs 499.',
+            'is_active' => true,
+        ]);
+
+        $aiA = \App\Models\AiSetting::forTenant($this->tenantA->id);
+        $aiA->forceFill(['provider' => 'openai', 'model' => 'gpt-4o-mini', 'api_key' => 'sk-company-a-key'])->save();
+        $aiB = \App\Models\AiSetting::forTenant($this->tenantB->id);
+        $aiB->forceFill(['provider' => 'gemini', 'model' => 'gemini-2.5-flash', 'api_key' => 'sk-company-b-key'])->save();
+
+        // Train Company B via artisan CLI command.
+        $this->artisan('chatbox:train-bot', ['property' => $this->siteB->id])->assertSuccessful();
+        $freshB = $aiB->fresh();
+        $this->assertStringContainsString('Beta Cloud', (string) $freshB->service_scope);
+        $this->assertStringContainsString($this->tenantB->name, (string) $freshB->instructions);
+        $this->assertStringNotContainsString('Alpha Plans', (string) $freshB->service_scope);
+        $this->assertSame('sk-company-b-key', $freshB->api_key);
+        $this->assertTrue((bool) ($this->tenantB->fresh()->settings['natural_ai_replies'] ?? false));
+
+        // Train Company A via authenticated admin API endpoint.
+        $res = $this->actingAs($this->ownerA, 'sanctum')
+            ->postJson('/api/v1/ai/train-bot', ['property_id' => $this->siteA->id])
+            ->assertOk();
+
+        $res->assertJsonPath('success', true);
+        $res->assertJsonPath('data.summary.faqs_count', 1);
+        $freshA = $aiA->fresh();
+        $this->assertStringContainsString('Alpha Plans', (string) $freshA->service_scope);
+        $this->assertStringContainsString($this->tenantA->name, (string) $freshA->instructions);
+        $this->assertStringNotContainsString('Beta Cloud', (string) $freshA->service_scope);
+        $this->assertSame('sk-company-a-key', $freshA->api_key);
+        $this->assertTrue((bool) ($this->tenantA->fresh()->settings['natural_ai_replies'] ?? false));
+    }
 }

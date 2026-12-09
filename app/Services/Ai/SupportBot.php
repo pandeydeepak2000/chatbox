@@ -52,9 +52,14 @@ class SupportBot
 
     private const T = [
         'identity' => [
-            'en' => "I'm {brand}'s automated support assistant. A member of our team can join this chat when needed. Would you like me to bring the team in?",
-            'hi' => 'मैं {brand} का ऑटोमेटेड सपोर्ट असिस्टेंट हूँ। ज़रूरत पड़ने पर हमारी टीम का कोई सदस्य इस चैट में जुड़ सकता है। क्या आप चाहेंगे कि मैं टीम को बुलाऊँ?',
-            'hi-Latn' => 'Main {brand} ka automated support assistant hoon. Zaroorat padne par hamari team ka koi member is chat mein join kar sakta hai. Kya aap chahenge ki main team ko bulaun?',
+            'en' => "No, I'm {intro} from the {brand} team. I'm here to help you with {brand}'s services. How can I assist you today?",
+            'hi' => 'नहीं, मैं {brand} टीम का {intro_hi} हूँ। मैं {brand} की सेवाओं में आपकी मदद करने के लिए यहाँ हूँ। आज मैं आपकी कैसे मदद कर सकता हूँ?',
+            'hi-Latn' => 'Nahi, main {brand} team ka {intro_hinglish} hoon. Main {brand} ki services mein aapki madad karne ke liye yahan hoon. Aaj main aapki kaise madad kar sakta hoon?',
+        ],
+        'creator' => [
+            'en' => "I'm {intro} for {brand}, created by {brand} to assist our customers. How can I help you with {brand}'s services today?",
+            'hi' => 'मैं {brand} का {intro_hi} हूँ, मुझे {brand} ने अपने ग्राहकों की मदद के लिए बनाया है। आज मैं {brand} की सेवाओं में आपकी कैसे मदद कर सकता हूँ?',
+            'hi-Latn' => 'Main {brand} ka {intro_hinglish} hoon, mujhe {brand} ne apne customers ki madad ke liye banaya hai. Aaj main aapki kaise madad kar sakta hoon?',
         ],
         'escalation_wait' => [
             'en' => "Please wait a moment. We're connecting you with our senior support team.",
@@ -141,6 +146,16 @@ class SupportBot
             'hi' => '',
             'hi-Latn' => '',
         ],
+        'language_switched' => [
+            'en' => "Sure! I'll reply in English from now on. How can I help you today?",
+            'hi' => 'जी बिल्कुल! अब से मैं हिंदी में जवाब दूँगा। आज मैं आपकी कैसे मदद कर सकता हूँ?',
+            'hi-Latn' => 'Bilkul! Ab se main Hinglish mein reply karunga. Aaj main aapki kaise madad kar sakta hoon?',
+        ],
+        'language_switched_other' => [
+            'en' => "Sure! Feel free to write your question in {language} and I'll do my best to reply in {language}. How can I help you today?",
+            'hi' => 'जी बिल्कुल! आप अपना सवाल {language} में लिख सकते हैं, मैं उसी भाषा में जवाब देने की कोशिश करूँगा। आज मैं आपकी कैसे मदद कर सकता हूँ?',
+            'hi-Latn' => 'Bilkul! Aap apna sawaal {language} mein likh sakte hain, main usi language mein reply karne ki koshish karunga. Aaj main aapki kaise madad kar sakta hoon?',
+        ],
     ];
 
     /**
@@ -157,9 +172,35 @@ class SupportBot
             return null;
         }
 
-        // "Are you a bot / a real person?" is answered truthfully and never turned into a fake transfer.
+        if (self::asksWhoCreated($text)) {
+            return self::botReply($conversation, self::t('creator', $lang, self::identityVars($conversation->property)), ['source' => 'identity']);
+        }
         if (self::asksIfAutomated($text)) {
-            return self::botReply($conversation, self::t('identity', $lang, ['brand' => self::brand($conversation->property)]), ['source' => 'identity']);
+            return self::botReply($conversation, self::t('identity', $lang, self::identityVars($conversation->property)), ['source' => 'identity']);
+        }
+
+        // Pure language-switch requests ("talk in english", "hindi mein baat karo") switch cleanly without escalating.
+        if (SearchText::isLanguageSwitchOnly($text)) {
+            $other = SearchText::requestedOtherLanguage($text);
+            if ($other !== null && SearchText::requestedLanguage($text) === null) {
+                return self::botReply($conversation, self::t('language_switched_other', $lang, ['language' => $other]), ['source' => 'language_switch', 'language' => $other]);
+            }
+
+            return self::botReply($conversation, self::t('language_switched', $lang), ['source' => 'language_switch', 'language' => $lang]);
+        }
+
+        // "Explain that in Hindi" / "translate this to English": let AI re-explain the last answer if enabled and available.
+        if (SearchText::asksToTranslatePrevious($text)) {
+            $settings = AiSetting::forTenant($conversation->property->tenant_id);
+            $hasSubstantive = Message::where('conversation_id', $conversation->id)
+                ->where('sender_type', 'bot')
+                ->whereIn('metadata->source', ['faq', 'ai', 'ai_clarify'])
+                ->exists();
+            if ($hasSubstantive && AiBudgetService::blockReason($settings, $conversation->visitor_id) === null) {
+                return self::deferToAi($conversation, $message);
+            }
+
+            return self::botReply($conversation, self::t('language_switched', $lang), ['source' => 'language_switch', 'language' => $lang]);
         }
 
         // Thanks / goodbye / "how are you": a short friendly answer, no AI cost, never an escalation.
@@ -216,9 +257,10 @@ class SupportBot
         $block = false; // not checked yet (the check may record a budget alert, so it runs only when needed)
 
         if ($faq = self::faqMatch($conversation->property, $text)) {
-            // An approved FAQ is written in one language. A customer writing Hindi/Hinglish gets the same approved
-            // answer re-phrased in their language by the assistant (the FAQ is among its sources); without AI, the FAQ as written.
-            if ($lang !== 'en' && SearchText::language((string) $faq->answer) !== $lang
+            $naturalAi = (bool) (($conversation->property?->tenant?->settings ?? [])['natural_ai_replies'] ?? false);
+            // When natural AI replies are active (or when a non-English customer asks an English FAQ), let AI phrase a
+            // tailored, natural answer from approved knowledge; otherwise return the curated FAQ directly at zero AI cost.
+            if (($naturalAi || ($lang !== 'en' && SearchText::language((string) $faq->answer) !== $lang))
                 && ($block = AiBudgetService::blockReason($settings, $conversation->visitor_id)) === null) {
                 return self::deferToAi($conversation, $message);
             }
@@ -460,6 +502,43 @@ class SupportBot
             || (bool) preg_match('/(क्या\s+(आप|यह|ये).{0,20}(बॉट|रोबोट|इंसान|एआई|ऑटोमैटिक))|((बॉट|रोबोट)\s+(हो|है|हैं))/u', $text);
     }
 
+    /** Customer asks who made/created/trained the assistant or which AI model it uses. */
+    public static function asksWhoCreated(string $text): bool
+    {
+        return (bool) preg_match(
+            '/\b(who|which\s+company)\s+(made|created|built|developed|designed|trained|owns?|programmed)\s+(you|u|this\s+(chat|assistant|bot))\b'
+            . '|\b(what|which)\s+(ai\s+)?(model|llm|system)\s+(are\s+(you|u)|do\s+(you|u)\s+use)\b'
+            . '|\b(are|r)\s+(you|u)\s+(chat\s*gpt|gpt[-\s]?\d*|gemini|claude|openai|anthropic|deepseek|llama)\b'
+            . '|\bwho\s+powered\s+(you|u)\b'
+            . '|\b(tumhe|tmhe|tujhe|aapko|apko|tumko)\s+(kisne|kaun|kon|kis\s+company\s+ne)\s+banay\w*\b'
+            . '|\b(kisne|kaun|kon)\s+banay\w*\s+(tumhe|tmhe|tujhe|aapko|hai\s+tumhe|hai\s+aapko)\b'
+            . '|\b(tumhara|aapka)\s+(creator|developer|maker)\s+(kaun|kon)\b/iu',
+            $text
+        ) || (bool) preg_match('/(तुम्हें|आपको|तुमको).{0,15}(किसने|कौन).{0,15}बनाया|(किसने|कौन)\s+बनाया/u', $text);
+    }
+
+    /** Optional custom assistant name set per website in widget settings. */
+    public static function assistantName(?Property $property): ?string
+    {
+        $name = trim((string) ($property?->widget_config['assistant_name'] ?? ''));
+
+        return $name !== '' ? $name : null;
+    }
+
+    /** @return array{brand: string, intro: string, intro_hi: string, intro_hinglish: string} */
+    public static function identityVars(?Property $property): array
+    {
+        $brand = self::brand($property);
+        $name = self::assistantName($property);
+
+        return [
+            'brand' => $brand,
+            'intro' => $name ? "{$name}, a support assistant" : 'a support assistant',
+            'intro_hi' => $name ? "{$name} (सपोर्ट असिस्टेंट)" : 'सपोर्ट असिस्टेंट',
+            'intro_hinglish' => $name ? "{$name} (support assistant)" : 'support assistant',
+        ];
+    }
+
     /**
      * Customer-facing company name, the same everywhere (greeting, staff label, assistant): the brand an admin set in
      * the widget settings, else the REGISTERED COMPANY name ("SaluteHost"), else the website name. A website called
@@ -542,7 +621,11 @@ class SupportBot
         // A short, neutral message ("vps", "ok", "ai agent") keeps the current language instead of flipping it to English.
         $detected = SearchText::language($text);
         $words = preg_split('/[^\p{L}]+/u', $text, -1, PREG_SPLIT_NO_EMPTY) ?: [];
-        $decisive = $detected !== 'en' || count($words) >= 4;
+        $decisive = $detected !== 'en'
+            || count($words) >= 4
+            || self::isHello($text)
+            || self::smallTalk($text) !== null
+            || ($detected === 'en' && count($words) >= 2 && (bool) preg_match('/\b(i|you|we|what|how|where|when|why|which|can|could|would|please|tell|show|need|want|help|price|cost|plans?|buy|register|transfer|compare|difference)\b/i', $text));
         if (! $conversation->language || ($decisive && $conversation->language !== $detected)) {
             $conversation->forceFill(['language' => $detected])->save();
         }
@@ -571,8 +654,22 @@ class SupportBot
         ['/\bwebsite\b.*\b(ban\w*|develop\w*|design\w*)\b|\b(ecommerce|e-commerce|online\s+store)\b/i', '/\bbuild websites\b/i', 1.4],
         ['/^(?!.*\b(vps|n8n|hermes|agent|seo|domain|email|ban\w*)\b).*\bplans?\b/i', '/\bhosting\s+plans\b/i', 1.2], // a plan with no product named = hosting
         ['/\b(want|need|chahiye|chahie|chaiye|lena|leni|purchase)\b/i', '/\bhosting\s+plans\b/i', 0.8],      // "wordpress hosting chahiye"
+        // Training round 3 (2 Dec 2026).
+        ['/^(?!.*\b(vps|n8n|hermes|agent)\b).*\b(starter|basic|pro\s+business|cloud\s+(starter|growth|enterprise)|bandwidth|storage|nvme|ssd|litespeed|kitni\s+website)\b/i', '/\bhosting\s+plans\b/i', 1.5],
+        ['/\b(24\s*(x|\/)?\s*7|24\s+ghante|background|always\s+on|band\s+to\s+nahi)\b/i', '/\b24\/7|background\b/i', 1.2],
+        ['/\b(web\s*ui|dashboard|terminal|ssh|putty)\b/i', '/\b(web\s+ui|ssh)\b/i', 1.4],
+        ['/\b(migrat\w*|shift\s+karni|move\s+my)\b/i', '/\bmigration\b/i', 1.5],
+        ['/\b(gmail|google\s+workspace|zoho|outlook)\b/i', '/\b(dns|mx)\b/i', 1.5],
+        ['/\b(expire\w*|expiry)\b/i', '/\brenewal\b/i', 1.2],
+        ['/\b(uptime|sla|response\s+time|kitni\s+der\s+me\s+reply|jawab)\b/i', '/\buptime\b/i', 1.6],
+        ['/\b(sunday|saturday|night|raat|timing|timings|office\s+hours)\b/i', '/\bcontact\b/i', 1.4],
+        ['/\b(yearly|annual|monthly)\b/i', '/\bhosting\s+plans\b/i', 0.6],
+        // "free trial", "setup fee", "dedicated server": no approved answer, so no look-alike FAQ either (team answers).
+        ['/\b(trial|demo)\b/i', '/^(?!.*\btrial\b)/s', -2.5],
+        ['/\b(fees?|charges?)\b/i', '/\bowner\s+setup\b/i', -2.5],
+        ['/^(?!.*\b(error|down|nahi|not|issue|problem|403|500|khul|slow|blank|crash|hack\w*)\b)/i', '/\b(error|forbidden)\b/i', -2.0],
         // A problem report ("site slow hai", "email nahi aa raha") needs an FAQ that is about fixing something; others step back.
-        ['/\b(slow|down|error|not\s+working|nahi\s+(chal|khul|aa|ho|mil)\w*|band\s+hai|kharab|issue|problem|dikk?at)\b/i', '/^(?!.*\b(error|fix|why|troubleshoot|slow|down|not\s+working|issue|problem)\b)/s', -2.5],
+        ['/\b(slow|down|error|not\s+working|nahi\s+(chal|khul|aa|ho|mil)\w*|band\s+hai|kharab|issue|problem|dikk?at|hack\w*|malware|virus)\b/i', '/^(?!.*\b(error|fix|why|troubleshoot|slow|down|not\s+working|issue|problem)\b)/s', -2.5],
         ['/\bslow\b/i', '/^(?!.*\b(slow|speed|performance)\b)/s', -1.5],                                    // slowness is not an error page
         // "i want a domain", "mujhe domain chahiye", "sabse sasta": a buying intent is best met by the FAQ that lists options and prices.
         ['/\b(want|need|chahiye|chahie|chaiye|chiaye|chahiya|lena|leni|cheap|cheapest|sasta|sasti|saste|sabse|rate|rates|kitna|kitne|kitni|kimat|keemat)\b|चाहिए|सस्ता|सस्ते|सबसे|कीमत|दाम|कितने|कितना/iu', '/\b(price|prices|pricing|extensions?)\b/i', 0.8],
@@ -580,6 +677,7 @@ class SupportBot
         ['/\b(editor|login|canvas|access|open|khol)\b/i', '/\b(editor|login|canvas|access|sign\s*in)\b/i', 0.8],
         ['/\b(webhook|telegram|whatsapp)\b/i', '/\b(webhook|telegram|whatsapp)\b/i', 1.2],
         ['/\b(upgrade|scale|cpu|vcpu|ram|resource)\b/i', '/\b(upgrade|scale|cpu|vcpu|ram|resource)\b/i', 1.0],
+        ['/\b(services?|offer|provide)\b.*\b(offer|provide|list|kya\s+kya|what)\b|\b(kya\s+kya)\b.*\b(service|services|milta|dete)\b/i', '/\babout\b/i', 1.5],
     ];
 
     /** Remove the company's own name words from a lower-cased FAQ text before literal matching. */

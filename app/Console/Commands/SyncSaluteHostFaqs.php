@@ -25,6 +25,8 @@ class SyncSaluteHostFaqs extends Command
      */
     protected $description = 'Sync all 32 SaluteHost hosting, VPS, n8n, domain, and billing FAQs to SaluteHost property in ChatBox';
 
+    private const RENAMED = [];
+
     /**
      * Execute the console command.
      */
@@ -83,6 +85,12 @@ class SyncSaluteHostFaqs extends Command
                 [$added, $updated] = [0, 0];
                 foreach ($faqs as $item) {
                     $faq = Faq::where('property_id', $property->id)->where('question', $item['question'])->first();
+                    // A reworded question updates the FAQ saved under its old wording instead of adding a second copy.
+                    $old = array_search($item['question'], self::RENAMED, true);
+                    if (! $faq && $old !== false) {
+                        $faq = Faq::where('property_id', $property->id)->where('question', $old)->first();
+                        $faq?->forceFill(['question' => $item['question']]);
+                    }
                     $values = ['category' => $item['category'], 'answer' => $item['answer'], 'order' => $item['order'] ?? 0, 'is_active' => true];
                     if ($faq) {
                         $faq->update($values);

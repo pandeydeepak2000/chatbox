@@ -545,7 +545,7 @@ class PropertyController extends Controller
         unset($incoming['webhook_secret'], $incoming['webhook_secret_set'], $current['webhook_secret']);
 
         // Only known settings with safe values are stored (they are used in CSS and on public pages).
-        $allowed = ['primary_color', 'welcome_message', 'position', 'brand_name', 'attachments_enabled', 'csat_enabled',
+        $allowed = ['primary_color', 'welcome_message', 'position', 'brand_name', 'assistant_name', 'attachments_enabled', 'csat_enabled',
             'operating_hours', 'webhook_url', 'webhook_events', 'offline_notice', 'button_text', 'greeting',
             'staff_label', 'agent_name', 'team_name'];
         if (array_key_exists('operating_hours', $incoming) && ! is_array($incoming['operating_hours']) && $incoming['operating_hours'] !== null) {
@@ -558,7 +558,7 @@ class PropertyController extends Controller
         if (array_key_exists('position', $incoming) && ! in_array($incoming['position'], ['left', 'right'], true)) {
             return response()->json(['success' => false, 'message' => 'Position must be left or right.', 'errors' => ['widget_config.position' => ['Invalid position.']]], 422);
         }
-        foreach (['welcome_message' => 1000, 'brand_name' => 100, 'offline_notice' => 500, 'button_text' => 60, 'greeting' => 1000] as $key => $max) {
+        foreach (['welcome_message' => 1000, 'brand_name' => 100, 'assistant_name' => 60, 'offline_notice' => 500, 'button_text' => 60, 'greeting' => 1000] as $key => $max) {
             if (array_key_exists($key, $incoming)) {
                 $incoming[$key] = $incoming[$key] === null ? null : mb_substr(\App\Support\SafeText::field((string) $incoming[$key]), 0, $max);
             }

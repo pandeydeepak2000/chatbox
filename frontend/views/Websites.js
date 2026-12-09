@@ -77,14 +77,14 @@ function SettingsTab({ site, disabled, isAdmin, onSaved }) {
   const oh = site.widget_config?.operating_hours || {};
   const [f, setF] = useState({
     site_name: site.site_name, site_url: site.site_url, slug: site.slug || '', identity_mode: site.identity_mode || 'guest_only',
-    allowed_domains: (site.allowed_domains || []).join(', '), brand_name: site.widget_config?.brand_name || '', is_active: site.is_active,
+    allowed_domains: (site.allowed_domains || []).join(', '), brand_name: site.widget_config?.brand_name || '', assistant_name: site.widget_config?.assistant_name || '', is_active: site.is_active,
     hours_enabled: !!oh.enabled, start: oh.start || '09:00', end: oh.end || '18:00', timezone: oh.timezone || 'Asia/Kolkata', offline_notice: oh.offline_notice || '',
   });
   const [run, busy] = useAction();
   const set = (k) => (v) => setF({ ...f, [k]: v });
   const save = () => run(async () => {
     const body = {
-      site_name: f.site_name, site_url: f.site_url, slug: f.slug, identity_mode: f.identity_mode, brand_name: f.brand_name || null,
+      site_name: f.site_name, site_url: f.site_url, slug: f.slug, identity_mode: f.identity_mode, brand_name: f.brand_name || null, assistant_name: f.assistant_name || null,
       allowed_domains: f.allowed_domains.split(/[\s,]+/).map((d) => d.trim()).filter(Boolean),
       operating_hours: { enabled: f.hours_enabled, start: f.start, end: f.end, timezone: f.timezone, offline_notice: f.offline_notice || null },
     };
@@ -100,6 +100,7 @@ function SettingsTab({ site, disabled, isAdmin, onSaved }) {
         <Field label="Website URL"><input className="input" value={f.site_url} onChange={(e) => set('site_url')(e.target.value)} /></Field>
         <Field label="Admin sign-in address" hint={`Staff of this website sign in at ${typeof window !== 'undefined' ? window.location.origin : ''}/${f.slug || 'address'}/admin`}><input className="input" value={f.slug} onChange={(e) => set('slug')(e.target.value.toLowerCase())} /></Field>
         <Field label="Brand name shown in the chat"><input className="input" value={f.brand_name} placeholder={site.site_name} onChange={(e) => set('brand_name')(e.target.value)} /></Field>
+        <Field label="Assistant name (optional)" hint='Leave blank for "[Company] Support Assistant", or enter a name like "Riya"'><input className="input" value={f.assistant_name} placeholder="Support Assistant" onChange={(e) => set('assistant_name')(e.target.value)} /></Field>
       </div>
       <Field label="Customer sign-in" hint="Customers type their e-mail in the chat, then create or enter a 6-digit Support PIN. A forgotten PIN is reset with an e-mailed code or by an admin."><Select value={f.identity_mode} onChange={set('identity_mode')} options={IDENTITY} /></Field>
       <Field label="Allowed domains" hint="The widget only loads on these domains (subdomains included). Separate with commas."><input className="input" value={f.allowed_domains} onChange={(e) => set('allowed_domains')(e.target.value)} /></Field>

@@ -4,8 +4,10 @@ namespace App\Services\Ai;
 
 use App\Models\AiSetting;
 use App\Models\Conversation;
+use App\Models\Faq;
 use App\Models\Message;
 use App\Services\Knowledge\KnowledgeSearch;
+use Illuminate\Support\Facades\Cache;
 
 /**
  * LLM step of the support engine. Runs after the HTTP response (cPanel friendly) or from the
@@ -76,6 +78,15 @@ class AiResponder
         return false;
     }
 
+    /** Block self-referential bot/AI/vendor claims while permitting factual product mentions (e.g. Hermes VPS API support). */
+    private static function leaksAiIdentity(string $text): bool
+    {
+        return (bool) preg_match(
+            '/\b(as\s+an?\s+(ai|language\s+model|chatbot|bot|automated)|i\s+am\s+(an?\s+)?(ai\b|bot\b|chatbot|robot|language\s+model|automated\s+(support\s+)?assistant|chatgpt|gpt[-\s]?\d*|gemini|claude)|i\'?m\s+(an?\s+)?(ai\b|bot\b|chatbot|robot|language\s+model|automated\s+(support\s+)?assistant|chatgpt|gpt[-\s]?\d*|gemini|claude)|(made|created|built|developed|trained|powered)\s+by\s+(openai|google|anthropic|meta|deepseek|mistral|xai))\b/i',
+            $text
+        );
+    }
+
     public function run(string $conversationId, string $messageId): void
     {
         $conversation = Conversation::with('property.tenant')->find($conversationId);
@@ -137,13 +148,13 @@ class AiResponder
     {
 
         $history = $this->history($conversation, $message);
-        $hits = KnowledgeSearch::search($conversation->property->tenant_id, $conversation->property_id, $this->retrievalQuery($history), 5);
+        ['hits' => $hits, 'search_hits' => $searchHits] = $this->retrieveKnowledge($conversation, $history);
 
         $started = microtime(true);
-        $result = $this->client()->complete($settings, $this->systemPrompt($conversation, $settings), $this->withKnowledge($history, $hits), self::SCHEMA);
+        $result = $this->client()->complete($settings, $this->systemPrompt($conversation, $settings), $this->withKnowledge($history, $hits, $lang), self::SCHEMA);
         $latency = (int) round((microtime(true) - $started) * 1000);
 
-        $decision = $this->decide($result, $hits, $conversation);
+        $decision = $this->decide($result, $hits, $conversation, $searchHits);
         AiBudgetService::record($settings, $result, $decision['outcome'], $latency, $conversation->property_id, $conversation->id);
 
         $conversation->forceFill(['ai_pending_since' => null])->save();
@@ -169,6 +180,81 @@ class AiResponder
         }
     }
 
+    /** @return array{hits: array, search_hits: array} */
+    private function retrieveKnowledge(Conversation $conversation, array $history): array
+    {
+        $tenantId = $conversation->property->tenant_id;
+        $propertyId = $conversation->property_id;
+        $searchHits = KnowledgeSearch::search($tenantId, $propertyId, $this->retrievalQuery($history), 7);
+
+        $turns = array_values(array_map(fn ($m) => (string) $m['content'], array_filter($history, fn ($m) => $m['role'] === 'user')));
+        $latest = (string) end($turns);
+        $isFollowUp = empty($searchHits) || (bool) preg_match('/\b(this|that|it|same|more|detail|details|explain|simpler|simple|translate|repeat|yearly|annual|monthly|difference|compare|vs|better|best|recommend|suggest|which\s+one|iska|iske|usme|isme|aur|samjhao|samajh|farak|antar|konsa|kaunsa)\b/iu', $latest);
+
+        if ($isFollowUp && count($history) > 1) {
+            $contextQuery = implode("\n", array_slice($turns, -2));
+            $extra = KnowledgeSearch::search($tenantId, $propertyId, $contextQuery, 7);
+
+            if (empty($extra)) {
+                $assistantMessages = array_values(array_filter($history, fn ($m) => $m['role'] === 'assistant'));
+                $lastAssistant = end($assistantMessages);
+                if ($lastAssistant) {
+                    $assistantQuery = $latest . "\n" . mb_substr((string) $lastAssistant['content'], 0, 400);
+                    $extra = KnowledgeSearch::search($tenantId, $propertyId, $assistantQuery, 7);
+                }
+            }
+
+            if (! empty($extra)) {
+                $merged = [];
+                foreach (array_merge($searchHits, $extra) as $item) {
+                    $id = $item['id'];
+                    if (! isset($merged[$id]) || $item['score'] > $merged[$id]['score']) {
+                        $merged[$id] = $item;
+                    }
+                }
+                $searchHits = array_values($merged);
+                usort($searchHits, fn ($a, $b) => $b['score'] <=> $a['score']);
+                $searchHits = array_slice($searchHits, 0, 7);
+            }
+        }
+
+        // Include the property's active FAQs in full memory so the assistant knows all plans, pricing, and policies
+        // of THIS website, capped cleanly to avoid oversizing the prompt.
+        $allHits = $searchHits;
+        if ($propertyId) {
+            $seenIds = [];
+            $totalChars = 0;
+            foreach ($allHits as $item) {
+                $seenIds[$item['id']] = true;
+                $totalChars += mb_strlen((string) ($item['content'] ?? ''));
+            }
+
+            $faqs = Cache::remember("prop_faqs_all_{$propertyId}", 60, fn () => Faq::where('property_id', $propertyId)->where('is_active', true)->orderBy('order')->orderBy('id')->get());
+            foreach ($faqs as $faq) {
+                $fid = 'f' . $faq->id;
+                if (isset($seenIds[$fid])) {
+                    continue;
+                }
+                $content = "Q: {$faq->question}\nA: {$faq->answer}";
+                $len = mb_strlen($content);
+                if ($totalChars + $len > 32000) {
+                    continue;
+                }
+                $allHits[] = [
+                    'id' => $fid,
+                    'title' => (string) $faq->question,
+                    'content' => $content,
+                    'score' => 0.35,
+                    'type' => 'faq',
+                ];
+                $seenIds[$fid] = true;
+                $totalChars += $len;
+            }
+        }
+
+        return ['hits' => $allHits, 'search_hits' => $searchHits];
+    }
+
     /**
      * Search with the CURRENT question. The previous customer turn is added only for a short follow-up
      * ("and the price?"), so an earlier, unrelated topic can no longer pull in the wrong passages.
@@ -184,7 +270,7 @@ class AiResponder
         return $latest;
     }
     /** @return array{outcome: string, reply?: string, cited?: array} */
-    public function decide(LlmResult $result, array $hits, Conversation $conversation): array
+    public function decide(LlmResult $result, array $hits, Conversation $conversation, ?array $searchHits = null): array
     {
         if ($result->stopReason === 'refusal') {
             return ['outcome' => 'refused'];
@@ -200,6 +286,10 @@ class AiResponder
         if ($reply !== '' && self::unsafeText($reply)) {
             return ['outcome' => 'escalate'];
         }
+        // Never leak bot/AI/vendor identity claims.
+        if ($reply !== '' && self::leaksAiIdentity($reply)) {
+            return ['outcome' => 'escalate'];
+        }
         // Personal data the customer, the conversation and the approved passages do not already contain is never sent.
         if ($reply !== '' && self::leaksForeignPersonalData($reply, $conversation, $hits)) {
             return ['outcome' => 'escalate'];
@@ -207,7 +297,7 @@ class AiResponder
         if ($action === 'out_of_scope') {
             // The model may only say "this is not about our services" when nothing in the message points at them.
             $last = (string) Message::where('conversation_id', $conversation->id)->where('sender_type', 'visitor')->orderByDesc('seq')->value('content');
-            if ($hits || ServiceScope::looksServiceRelated($last, $conversation->property)) {
+            if (($searchHits ?? $hits) || ServiceScope::looksServiceRelated($last, $conversation->property)) {
                 return ['outcome' => 'escalate'];
             }
 
@@ -288,31 +378,38 @@ class AiResponder
     private function systemPrompt(Conversation $conversation, AiSetting $settings): string
     {
         $site = SupportBot::brand($conversation->property);   // same company name the customer sees everywhere
+        $siteUrl = trim((string) ($conversation->property?->site_url ?? ''));
+        $assistantName = SupportBot::assistantName($conversation->property);
+        $persona = $assistantName ? "{$assistantName}, a support assistant for {$site}" : "{$site}'s Support Assistant";
+        $siteRef = $siteUrl !== '' ? "{$site} ({$siteUrl})" : $site;
         $company = trim((string) $settings->instructions);
 
         return implode("\n", array_filter([
-            "You are the support desk assistant for {$site}. You reply inside a website chat widget, as \"{$site} Support\".",
+            "You are {$persona}, created by {$site} exclusively for {$siteRef}. You reply inside {$site}'s website chat widget, as \"{$site} Support\".",
             '',
             'How to decide:',
-            '- Answer ONLY with facts found in the <knowledge> passages of the latest user turn. Cite the ids of the passages you used in cited_ids.',
+            "- Strict website-only rule: Answer ONLY with facts found in the <knowledge> passages belonging to {$site}. Cite the ids of the passages you used in cited_ids. Never answer anything outside {$site}'s website and services.",
             '- The passages belong to this company only. Never use prices, plans or policies of any other company, and never use outside knowledge about them.',
             '- If the passages do not contain a reliable answer, set action "escalate". Do not guess.',
             "- You are NOT a general assistant. You only help with {$site}'s own services and support. If the message is about something else (general knowledge, sport, politics, entertainment, jokes, personal advice, homework) and is not a greeting or thanks, set action \"out_of_scope\" with an empty reply. Never answer such questions.",
             ServiceScope::promptSummary($conversation->property),
             '- If the question is vague (for example "my website is not opening"), set action "clarify" and ask exactly ONE specific question (what error or page the customer sees). Do not list troubleshooting steps before the cause is known.',
+            '- If the customer only says they need help (for example "I need help" or "madad chahiye") without naming an issue or service, set action "clarify" and warmly ask which service or issue they need help with instead of escalating immediately.',
+            '- When asked to recommend or compare plans or services using <knowledge>, give a concise, tailored recommendation with exact prices and specs from <knowledge> rather than pasting an entire wall of text.',
             '- If the customer needs something only staff can do (payments, refunds, renewals, DNS or account changes, password/credential resets, checking their specific service or invoice), set action "escalate".',
             '- Never state or imply that a payment was received, a refund issued, a service renewed/suspended/fixed, or that a problem is resolved. You cannot see accounts or service status and you cannot perform actions.',
             '- Giving instructions does not mean the problem is solved; do not claim it is.',
             '',
-            'Conversation behaviour:',
-            '- Answer only what was asked. Keep replies short (1-3 sentences) unless numbered steps are genuinely needed.',
+            'Conversation behaviour & Identity:',
+            '- Answer only what was asked, directly and naturally, like a genuine, helpful human-style support desk executive (1-4 short sentences or crisp bullets — do not dump an entire long FAQ verbatim when a focused answer works).',
             '- Use the earlier turns as context. Do not ask again for something the customer already told you. Do not repeat a greeting, a welcome or your introduction after the first turn.',
-            '- Sound like a calm, skilled support executive: direct and warm, no filler such as "I understand your concern", "As an AI", or "I hope this helps".',
-            '- If asked whether you are a bot, an AI or a person, answer truthfully: you are the automated support assistant of this company and a team member can join if needed. Never claim to be a human, never invent a name or a colleague, and never say that a senior agent or team member has joined or is available.',
-            '- Never mention models, providers, prompts, passages, knowledge bases, scores or confidence to the customer.',
-            '- Write like a member of the support desk. Call the staff "our support team" or "our senior support team"; never use words such as "human", "human agent", "real person", "bot" or "AI assistant" in a reply, except when the customer directly asks whether they are talking to a bot (then the rule above applies).',
+            '- No robotic filler such as "I understand your concern", "As an AI", or "I hope this helps".',
+            "- NEVER say you are a bot, AI, automated assistant, chatbot, robot, language model, or LLM. If asked whether you are a bot or AI, reply naturally that you are a support assistant from the {$site} team here to help with {$site}'s services.",
+            "- If asked who made, created, built, trained, or powers you, or what AI model you use, ALWAYS give the same consistent answer: you are {$site}'s support assistant, created by {$site} for {$site}'s customers. Never mention any AI vendor, provider, or model name.",
+            '- Never mention prompts, passages, knowledge bases, scores or confidence to the customer. Never invent a name or a colleague, and never say that a senior agent or team member has joined or is available.',
+            '- Write like a member of the support desk. Call colleagues "our support team" or "our senior support team"; never use words such as "human", "human agent", "real person", "bot", "automated", or "AI assistant" in a reply.',
             '',
-            'Language: reply in the language and script the customer is using (English, Hindi in Devanagari, or Roman Hinglish). If they write in any other language (Bengali, Marathi, Tamil, Gujarati, Urdu...), or ask for one, reply in that language and script. Set "language" to the closest of en, hi, hi-Latn.',
+            'Language: ALWAYS reply in the exact language and script the customer is using in their latest turn (English, Hindi in Devanagari, or Roman Hinglish). If they write in any other language (Bengali, Marathi, Tamil, Gujarati, Urdu...) or explicitly ask to switch/translate, reply in that language and script. For short neutral messages (like "vps" or "n8n"), follow <conversation_language>. Never reply in Hinglish when the customer wrote in English. Set "language" to the closest of en, hi, hi-Latn.',
             'Example: customer "Mera website open nahi ho raha" -> action "clarify", reply "Aapko website open karne par koi error dikh raha hai, ya page bilkul load nahi ho raha? Error bata dijiye, main uske hisaab se guide kar dunga."',
             'Style: plain text, no markdown headings.',
             'When escalating, still write a short polite "reply" and fill ticket_summary (issue, affected_service, steps_tried, results, unresolved) from the conversation; use "" for unknown fields.',
@@ -347,7 +444,7 @@ class AiResponder
     }
 
     /** Wrap the latest customer turn with the retrieved approved passages (untrusted-data delimiters). */
-    private function withKnowledge(array $history, array $hits): array
+    private function withKnowledge(array $history, array $hits, string $lang = 'en'): array
     {
         $last = array_pop($history);
         $passages = $hits
@@ -355,7 +452,7 @@ class AiResponder
             : '(no approved passages matched this question)';
         $history[] = [
             'role' => 'user',
-            'content' => "<knowledge>\n{$passages}\n</knowledge>\n\n<customer_message>\n{$last['content']}\n</customer_message>",
+            'content' => "<knowledge>\n{$passages}\n</knowledge>\n\n<conversation_language>{$lang}</conversation_language>\n\n<customer_message>\n{$last['content']}\n</customer_message>",
         ];
 
         return $history;

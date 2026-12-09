@@ -133,6 +133,7 @@ class WorkspaceController extends Controller
             'allowed_domains.*' => ['string', 'max:255', 'regex:/^(\*|[A-Za-z0-9.-]+)$/'],
             'is_active' => ['sometimes', 'boolean'],
             'brand_name' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'assistant_name' => ['sometimes', 'nullable', 'string', 'max:60'],
             'operating_hours' => ['sometimes', 'array'],
             'operating_hours.enabled' => ['required_with:operating_hours', 'boolean'],
             'operating_hours.start' => ['required_with:operating_hours', 'date_format:H:i'],
@@ -164,6 +165,11 @@ class WorkspaceController extends Controller
         $config = $property->widget_config ?? [];
         if (array_key_exists('brand_name', $v)) {
             $config['brand_name'] = $v['brand_name'];
+        }
+        if (array_key_exists('assistant_name', $v)) {
+            $config['assistant_name'] = $v['assistant_name'] !== null && trim($v['assistant_name']) !== ''
+                ? mb_substr(\App\Support\SafeText::field($v['assistant_name']), 0, 60)
+                : null;
         }
         if (isset($v['operating_hours'])) {
             $config['operating_hours'] = $v['operating_hours'];

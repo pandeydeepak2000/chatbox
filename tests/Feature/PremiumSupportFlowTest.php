@@ -227,7 +227,8 @@ class PremiumSupportFlowTest extends TestCase
             [$token, $convId] = $this->startChat($this->siteA, $question);
             $reply = implode("\n", $this->botTexts($convId));
 
-            $this->assertMatchesRegularExpression('/automated support assistant/i', $reply, "Case {$i}: must say it is automated.");
+            $this->assertMatchesRegularExpression('/support assistant/i', $reply, "Case {$i}: must reply as company support assistant.");
+            $this->assertDoesNotMatchRegularExpression('/\b(bot|automated|ai)\b/i', $reply, "Case {$i}: must not say bot, automated, or ai.");
             $this->assertStringContainsString('AmbitionHost', $reply, 'The registered company name, not the website name.');
             $this->assertSame('ai', Conversation::find($convId)->handler, 'Not escalated by a mere identity question.');
             $this->assertSame(0, Ticket::count());

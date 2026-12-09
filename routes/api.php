@@ -202,6 +202,7 @@ Route::prefix('v1')->group(function () {
             Route::get('quality', [AiReviewController::class, 'quality']);
             Route::post('regression/run', [AiReviewController::class, 'regression']);
             Route::post('test-connection', [AiReviewController::class, 'testConnection'])->middleware('throttle:5,1');
+            Route::post('train-bot', [KnowledgeController::class, 'trainBot'])->middleware('throttle:10,1');
 
             // Providers and models (each company: its own keys, models and approvals)
             Route::get('providers', [AiProviderController::class, 'index']);
